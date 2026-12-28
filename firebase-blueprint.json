@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "Memory": {
+      "title": "Memory",
+      "description": "A photo or video memory record stored in the Jam & Junnel archive.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "caption": { "type": "string", "maxLength": 2000 },
+        "mediaType": { "type": "string", "enum": ["photo", "video"] },
+        "assetKey": { "type": "string", "maxLength": 500 },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "sizeBytes": { "type": "number" },
+        "durationSec": { "type": "number" },
+        "capturedAt": { "type": "string", "maxLength": 40 },
+        "location": { "type": "string", "maxLength": 200 },
+        "mood": { "type": "string", "maxLength": 100 },
+        "cameraLabel": { "type": "string", "maxLength": 200 },
+        "exifSummary": { "type": "string", "maxLength": 200 },
+        "checksum": { "type": "string", "maxLength": 128 },
+        "tags": { "type": "array", "description": "Up to 25 normalized tags." },
+        "aiTags": { "type": "array", "description": "Up to 25 AI-suggested tags." },
+        "albumId": { "type": "string", "maxLength": 128 },
+        "personIds": { "type": "array", "description": "Up to 20 tagged person IDs." },
+        "faces": { "type": "array", "description": "Up to 20 detected face records." },
+        "isMotionReel": { "type": "boolean" },
+        "reelFrames": { "type": "array", "description": "Up to 20 motion reel frame asset keys." },
+        "hasCloudThumb": { "type": "boolean" },
+        "hasCloudVideoChunks": { "type": "boolean" },
+        "cloudVideoChunkCount": { "type": "number" },
+        "isFavorite": { "type": "boolean" },
+        "cloudSynced": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "title", "mediaType", "assetKey", "isFavorite", "cloudSynced", "createdAtMs", "updatedAtMs"]
+    },
+    "Album": {
+      "title": "Album",
+      "description": "A curated collection grouping related memories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "coverMemoryId": { "type": "string", "maxLength": 128 },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "title", "description", "category", "createdAtMs", "updatedAtMs"]
+    },
+    "Person": {
+      "title": "Person",
+      "description": "A person profile used for organizing and tagging archive memories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "relationship": { "type": "string", "maxLength": 120 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "avatarAssetKey": { "type": "string", "maxLength": 500 },
+        "hasCloudAvatar": { "type": "boolean" },
+        "createdAtMs": { "type": "number" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "name", "relationship", "notes", "createdAtMs", "updatedAtMs"]
+    },
+    "MediaThumbnail": {
+      "title": "MediaThumbnail",
+      "description": "Compact image thumbnail or avatar reference synced for public display.",
+      "type": "object",
+      "properties": {
+        "dataUrl": { "type": "string", "maxLength": 750000 },
+        "thumbDataUrl": { "type": "string", "maxLength": 750000 },
+        "url": { "type": "string", "maxLength": 1000 },
+        "updatedAtMs": { "type": "number" }
+      }
+    },
+    "AuthorizedAdmin": {
+      "title": "AuthorizedAdmin",
+      "description": "Allowlisted administrator entry keyed by lowercase email address.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin"] },
+        "addedAtMs": { "type": "number" },
+        "addedBy": { "type": "string", "maxLength": 254 }
+      },
+      "required": ["email", "name", "role", "addedAtMs"]
+    },
+    "UserVaultSummary": {
+      "title": "UserVaultSummary",
+      "description": "Metadata summary for an authenticated user's private cloud backup vault.",
+      "type": "object",
+      "properties": {
+        "lastBackupAtMs": { "type": "number" },
+        "memoryCount": { "type": "number" },
+        "albumCount": { "type": "number" },
+        "peopleCount": { "type": "number" }
+      },
+      "required": ["lastBackupAtMs", "memoryCount", "albumCount", "peopleCount"]
+    },
+    "BackupLog": {
+      "title": "BackupLog",
+      "description": "Audit log entry describing a private or public archive backup action.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "enum": ["push", "pull", "export", "import", "sync_public"] },
+        "summary": { "type": "string", "maxLength": 400 },
+        "memoryCount": { "type": "number" },
+        "albumCount": { "type": "number" },
+        "peopleCount": { "type": "number" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "action", "summary", "memoryCount", "albumCount", "peopleCount", "createdAtMs"]
+    },
+    "HolidayGreeting": {
+      "title": "HolidayGreeting",
+      "description": "Admin-managed holiday greeting sticker and full-year calendar schedule shown only on the public main page.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "snowEnabled": { "type": "boolean" },
+        "autoByCalendar": { "type": "boolean" },
+        "stickerId": { "type": "string", "enum": ["tree", "wreath", "sparkler", "snowman", "gift", "heart", "sun", "pumpkin", "lantern", "flower", "egg", "earth", "leaf", "candle"] },
+        "seasonLabel": { "type": "string", "maxLength": 100 },
+        "greeting": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "about": { "type": "string", "minLength": 1, "maxLength": 1200 },
+        "calendarJson": { "type": "string", "maxLength": 40000 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["enabled", "snowEnabled", "stickerId", "seasonLabel", "greeting", "about", "updatedAtMs"]
+    },
+    "VideoChunk": {
+      "title": "VideoChunk",
+      "description": "Base64 chunk for short admin-published videos playable across devices and browsers.",
+      "type": "object",
+      "properties": {
+        "memoryId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "index": { "type": "number" },
+        "total": { "type": "number" },
+        "mimeType": { "type": "string", "maxLength": 100 },
+        "data": { "type": "string", "maxLength": 750000 },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["memoryId", "index", "total", "mimeType", "data", "updatedAtMs"]
+    }
+  },
+  "firestore": {
+    "/publicMemories/{memoryId}": {
+      "schema": { "$ref": "#/entities/Memory" },
+      "description": "Publicly viewable archive memories published by administrators."
+    },
+    "/publicAlbums/{albumId}": {
+      "schema": { "$ref": "#/entities/Album" },
+      "description": "Publicly viewable album definitions."
+    },
+    "/publicPeople/{personId}": {
+      "schema": { "$ref": "#/entities/Person" },
+      "description": "Publicly viewable person profiles."
+    },
+    "/publicThumbnails/{thumbnailId}": {
+      "schema": { "$ref": "#/entities/MediaThumbnail" },
+      "description": "Thumbnail previews for publicly published memories."
+    },
+    "/publicPeopleAvatars/{avatarId}": {
+      "schema": { "$ref": "#/entities/MediaThumbnail" },
+      "description": "Avatar previews for publicly published person profiles."
+    },
+    "/publicSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/HolidayGreeting" },
+      "description": "Admin-managed public site settings such as the Holiday Season greeting."
+    },
+    "/publicVideoChunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VideoChunk" },
+      "description": "Chunked video payloads published by administrators for cross-device playback."
+    },
+    "/admins/{adminEmail}": {
+      "schema": { "$ref": "#/entities/AuthorizedAdmin" },
+      "description": "PII-protected administrator allowlist keyed by lowercase email address."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserVaultSummary" },
+      "description": "Private cloud backup vault metadata per authenticated user."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/Memory" },
+      "description": "Strictly private memories posted by this non-admin or admin user account."
+    },
+    "/users/{userId}/thumbnails/{thumbnailId}": {
+      "schema": { "$ref": "#/entities/MediaThumbnail" },
+      "description": "Strictly private thumbnail images belonging only to this user account."
+    },
+    "/users/{userId}/albums/{albumId}": {
+      "schema": { "$ref": "#/entities/Album" },
+      "description": "Private cloud backup copies of albums."
+    },
+    "/users/{userId}/people/{personId}": {
+      "schema": { "$ref": "#/entities/Person" },
+      "description": "Private cloud backup copies of person profiles."
+    },
+    "/users/{userId}/backupLogs/{logId}": {
+      "schema": { "$ref": "#/entities/BackupLog" },
+      "description": "Private cloud backup action logs."
+    }
+  }
+}

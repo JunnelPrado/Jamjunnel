@@ -1,0 +1,249 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-accent: #1E40AF;
+  --color-accent-hover: #1E3A8A;
+  --color-accent-dark: #60A5FA;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  .font-display-heading {
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth subtle scrollbar styling */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
+}
+
+@keyframes modalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes drawerInRight {
+  from {
+    opacity: 0.4;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes stickerFloat {
+  0%, 100% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  50% {
+    transform: translateY(-3px) rotate(3deg);
+  }
+}
+
+@keyframes stickerPop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  30% {
+    transform: scale(1.26) rotate(-10deg);
+  }
+  58% {
+    transform: scale(0.94) rotate(8deg);
+  }
+  80% {
+    transform: scale(1.08) rotate(-3deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes holidayGlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) translateY(0);
+  }
+}
+
+@keyframes ribbonGlide {
+  0%, 100% {
+    transform: translateX(-6px);
+  }
+  50% {
+    transform: translateX(6px);
+  }
+}
+
+@keyframes twinklePulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+}
+
+@keyframes snowGlide {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--flake-opacity, 0.55);
+  }
+  85% {
+    opacity: var(--flake-opacity, 0.55);
+  }
+  100% {
+    transform: translate3d(var(--flake-drift, 24px), 110vh, 0) rotate(320deg);
+    opacity: 0;
+  }
+}
+
+@keyframes confettiBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(0.45) rotate(0deg);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--bx, 40px), var(--by, -40px), 0) scale(var(--bs, 1)) rotate(var(--br, 180deg));
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.animate-modal-in {
+  animation: modalIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-drawer-right {
+  animation: drawerInRight 220ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-fade-in {
+  animation: fadeIn 180ms ease-out forwards;
+}
+
+.animate-sticker-float {
+  animation: stickerFloat 3.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-sticker-pop {
+  animation: stickerPop 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-holiday-glide-in {
+  animation: holidayGlideIn 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-ribbon-glide {
+  animation: ribbonGlide 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-twinkle {
+  animation: twinklePulse 2.2s ease-in-out infinite;
+}
+
+.animate-snow-glide {
+  animation: snowGlide var(--flake-duration, 12s) linear var(--flake-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.animate-confetti-burst {
+  animation: confettiBurst 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-shimmer-sweep {
+  animation: shimmerSweep 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-modal-in,
+  .animate-drawer-right,
+  .animate-fade-in,
+  .animate-sticker-float,
+  .animate-sticker-pop,
+  .animate-holiday-glide-in,
+  .animate-ribbon-glide,
+  .animate-twinkle,
+  .animate-snow-glide,
+  .animate-confetti-burst,
+  .animate-shimmer-sweep {
+    animation: none;
+  }
+}

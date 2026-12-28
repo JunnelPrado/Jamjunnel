@@ -1,0 +1,321 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(email) {
+      return email is string && email.size() >= 3 && email.size() <= 254 && email.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$');
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'junnelentoma@gmail.com' ||
+        request.auth.token.email == 'entoma.junnel25@gmail.com'
+      );
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.token.email))
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isOptionalBoundedString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringArray(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isValidMemory(data) {
+      return data.keys().hasAll(['id', 'title', 'mediaType', 'assetKey', 'isFavorite', 'cloudSynced', 'createdAtMs', 'updatedAtMs']) &&
+        data.keys().hasOnly([
+          'id', 'title', 'caption', 'mediaType', 'mimeType', 'capturedAt',
+          'location', 'mood', 'albumId', 'tags', 'aiTags', 'personIds',
+          'faces', 'isFavorite', 'durationSec', 'sizeBytes', 'width', 'height',
+          'cameraLabel', 'exifSummary', 'assetKey', 'isMotionReel', 'reelFrames',
+          'hasCloudThumb', 'cloudSynced', 'hasCloudVideoChunks',
+          'cloudVideoChunkCount', 'checksum', 'createdAtMs', 'updatedAtMs'
+        ]) &&
+        isValidId(data.id) &&
+        isBoundedString(data.title, 1, 200) &&
+        isOptionalBoundedString(data, 'caption', 2000) &&
+        (data.mediaType == 'photo' || data.mediaType == 'video') &&
+        isBoundedString(data.assetKey, 0, 500) &&
+        isOptionalBoundedString(data, 'mimeType', 100) &&
+        (!('width' in data) || data.width is number) &&
+        (!('height' in data) || data.height is number) &&
+        (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 0)) &&
+        (!('durationSec' in data) || data.durationSec == null || (data.durationSec is number && data.durationSec >= 0)) &&
+        isOptionalBoundedString(data, 'capturedAt', 40) &&
+        isOptionalBoundedString(data, 'location', 200) &&
+        isOptionalBoundedString(data, 'mood', 100) &&
+        isOptionalBoundedString(data, 'cameraLabel', 200) &&
+        isOptionalBoundedString(data, 'exifSummary', 200) &&
+        isOptionalBoundedString(data, 'checksum', 128) &&
+        (!('tags' in data) || isValidStringArray(data.tags, 25)) &&
+        (!('aiTags' in data) || isValidStringArray(data.aiTags, 25)) &&
+        isOptionalBoundedString(data, 'albumId', 128) &&
+        (!('personIds' in data) || isValidStringArray(data.personIds, 20)) &&
+        (!('faces' in data) || (data.faces is list && data.faces.size() <= 20)) &&
+        (!('reelFrames' in data) || isValidStringArray(data.reelFrames, 20)) &&
+        (!('isMotionReel' in data) || data.isMotionReel is bool) &&
+        (!('hasCloudThumb' in data) || data.hasCloudThumb is bool) &&
+        (!('hasCloudVideoChunks' in data) || data.hasCloudVideoChunks is bool) &&
+        (!('cloudVideoChunkCount' in data) || (data.cloudVideoChunkCount is number && data.cloudVideoChunkCount >= 0)) &&
+        data.isFavorite is bool &&
+        data.cloudSynced is bool &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    function isValidAlbum(data) {
+      return data.keys().hasAll(['id', 'title', 'description', 'category', 'createdAtMs', 'updatedAtMs']) &&
+        data.keys().hasOnly(['id', 'title', 'description', 'category', 'coverMemoryId', 'createdAtMs', 'updatedAtMs']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.title, 1, 160) &&
+        isBoundedString(data.description, 0, 1000) &&
+        isBoundedString(data.category, 1, 80) &&
+        isOptionalBoundedString(data, 'coverMemoryId', 128) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    function isValidPerson(data) {
+      return data.keys().hasAll(['id', 'name', 'relationship', 'notes', 'createdAtMs', 'updatedAtMs']) &&
+        data.keys().hasOnly(['id', 'name', 'relationship', 'notes', 'avatarAssetKey', 'hasCloudAvatar', 'createdAtMs', 'updatedAtMs']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.name, 1, 120) &&
+        isBoundedString(data.relationship, 0, 120) &&
+        isBoundedString(data.notes, 0, 1000) &&
+        isOptionalBoundedString(data, 'avatarAssetKey', 500) &&
+        (!('hasCloudAvatar' in data) || data.hasCloudAvatar is bool) &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    function isValidMediaThumbnail(data) {
+      return data.keys().hasOnly(['dataUrl', 'thumbDataUrl', 'imageDataUrl', 'base64', 'thumbnail', 'avatarDataUrl', 'url', 'updatedAtMs']) &&
+        isOptionalBoundedString(data, 'dataUrl', 750000) &&
+        isOptionalBoundedString(data, 'thumbDataUrl', 750000) &&
+        isOptionalBoundedString(data, 'imageDataUrl', 750000) &&
+        isOptionalBoundedString(data, 'base64', 750000) &&
+        isOptionalBoundedString(data, 'thumbnail', 750000) &&
+        isOptionalBoundedString(data, 'avatarDataUrl', 750000) &&
+        isOptionalBoundedString(data, 'url', 1000) &&
+        (!('updatedAtMs' in data) || (data.updatedAtMs is number && data.updatedAtMs >= 0));
+    }
+
+    function isValidAuthorizedAdmin(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'addedAtMs']) &&
+        data.keys().hasOnly(['email', 'name', 'role', 'addedAtMs', 'addedBy']) &&
+        isValidEmailKey(data.email) &&
+        isBoundedString(data.name, 1, 120) &&
+        (data.role == 'owner' || data.role == 'admin') &&
+        data.addedAtMs is number && data.addedAtMs >= 0 &&
+        isOptionalBoundedString(data, 'addedBy', 254);
+    }
+
+    function isValidUserVaultSummary(data) {
+      return data.keys().hasAll(['lastBackupAtMs', 'memoryCount', 'albumCount', 'peopleCount']) &&
+        data.keys().hasOnly(['lastBackupAtMs', 'memoryCount', 'albumCount', 'peopleCount']) &&
+        data.lastBackupAtMs is number && data.lastBackupAtMs >= 0 &&
+        data.memoryCount is number && data.memoryCount >= 0 &&
+        data.albumCount is number && data.albumCount >= 0 &&
+        data.peopleCount is number && data.peopleCount >= 0;
+    }
+
+    function isValidBackupLog(data) {
+      return data.keys().hasAll(['id', 'action', 'summary', 'memoryCount', 'albumCount', 'peopleCount', 'createdAtMs']) &&
+        data.keys().hasOnly(['id', 'action', 'summary', 'memoryCount', 'albumCount', 'peopleCount', 'createdAtMs']) &&
+        isValidId(data.id) &&
+        (data.action == 'push' || data.action == 'pull' || data.action == 'export' || data.action == 'import' || data.action == 'sync_public') &&
+        isBoundedString(data.summary, 0, 400) &&
+        data.memoryCount is number && data.memoryCount >= 0 &&
+        data.albumCount is number && data.albumCount >= 0 &&
+        data.peopleCount is number && data.peopleCount >= 0 &&
+        data.createdAtMs is number && data.createdAtMs >= 0;
+    }
+
+    function isValidHolidayGreeting(data) {
+      return data.keys().hasAll(['enabled', 'snowEnabled', 'stickerId', 'seasonLabel', 'greeting', 'about', 'updatedAtMs']) &&
+        data.keys().hasOnly(['enabled', 'snowEnabled', 'autoByCalendar', 'stickerId', 'seasonLabel', 'greeting', 'about', 'calendarJson', 'updatedAtMs']) &&
+        data.enabled is bool &&
+        data.snowEnabled is bool &&
+        (!('autoByCalendar' in data) || data.autoByCalendar is bool) &&
+        (data.stickerId in ['tree', 'wreath', 'sparkler', 'snowman', 'gift', 'heart', 'sun', 'pumpkin', 'lantern', 'flower', 'egg', 'earth', 'leaf', 'candle']) &&
+        isBoundedString(data.seasonLabel, 0, 100) &&
+        isBoundedString(data.greeting, 1, 160) &&
+        isBoundedString(data.about, 1, 1200) &&
+        isOptionalBoundedString(data, 'calendarJson', 40000) &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    function isValidVideoChunk(data) {
+      return data.keys().hasAll(['memoryId', 'index', 'total', 'mimeType', 'data', 'updatedAtMs']) &&
+        data.keys().hasOnly(['memoryId', 'index', 'total', 'mimeType', 'data', 'updatedAtMs']) &&
+        isValidId(data.memoryId) &&
+        data.index is number && data.index >= 0 && data.index <= 20 &&
+        data.total is number && data.total >= 1 && data.total <= 20 &&
+        isBoundedString(data.mimeType, 1, 100) &&
+        isBoundedString(data.data, 1, 750000) &&
+        data.updatedAtMs is number && data.updatedAtMs >= 0;
+    }
+
+    // Public archive collections (publicly readable; admin-only writes)
+    match /publicMemories/{memoryId} {
+      allow get: if isValidId(memoryId);
+      allow list: if resource.data.createdAtMs >= 0;
+      allow create: if isValidId(memoryId) && isValidMemory(incoming()) && isAdmin();
+      allow update: if isValidId(memoryId) && isValidMemory(incoming()) && isAdmin() &&
+        incoming().id == existing().id;
+      allow delete: if isValidId(memoryId) && isAdmin();
+    }
+
+    match /publicAlbums/{albumId} {
+      allow get: if isValidId(albumId);
+      allow list: if resource.data.createdAtMs >= 0;
+      allow create: if isValidId(albumId) && isValidAlbum(incoming()) && isAdmin();
+      allow update: if isValidId(albumId) && isValidAlbum(incoming()) && isAdmin() &&
+        incoming().id == existing().id;
+      allow delete: if isValidId(albumId) && isAdmin();
+    }
+
+    match /publicPeople/{personId} {
+      allow get: if isValidId(personId);
+      allow list: if resource.data.createdAtMs >= 0;
+      allow create: if isValidId(personId) && isValidPerson(incoming()) && isAdmin();
+      allow update: if isValidId(personId) && isValidPerson(incoming()) && isAdmin() &&
+        incoming().id == existing().id;
+      allow delete: if isValidId(personId) && isAdmin();
+    }
+
+    match /publicThumbnails/{thumbnailId} {
+      allow get: if isValidId(thumbnailId);
+      allow list: if false;
+      allow create, update: if isValidId(thumbnailId) && isValidMediaThumbnail(incoming()) && isAdmin();
+      allow delete: if isValidId(thumbnailId) && isAdmin();
+    }
+
+    match /publicPeopleAvatars/{avatarId} {
+      allow get: if isValidId(avatarId);
+      allow list: if false;
+      allow create, update: if isValidId(avatarId) && isValidMediaThumbnail(incoming()) && isAdmin();
+      allow delete: if isValidId(avatarId) && isAdmin();
+    }
+
+    match /publicSettings/{settingId} {
+      allow get: if settingId == 'holiday';
+      allow list: if false;
+      allow create, update: if settingId == 'holiday' && isValidHolidayGreeting(incoming()) && isAdmin();
+      allow delete: if settingId == 'holiday' && isAdmin();
+    }
+
+    match /publicVideoChunks/{chunkId} {
+      allow get: if isValidId(chunkId);
+      allow list: if false;
+      allow create, update: if isValidId(chunkId) && isValidVideoChunk(incoming()) && isAdmin();
+      allow delete: if isValidId(chunkId) && isAdmin();
+    }
+
+    // PII-isolated administrator allowlist
+    match /admins/{adminEmail} {
+      allow get: if isValidEmailKey(adminEmail) && (
+        isAdmin() ||
+        (isVerifiedUser() && request.auth.token.email == adminEmail)
+      );
+      allow list: if isAdmin();
+      allow create: if isValidEmailKey(adminEmail) && isValidAuthorizedAdmin(incoming()) &&
+        incoming().email == adminEmail && incoming().role == 'admin' && isAdmin();
+      allow update: if isValidEmailKey(adminEmail) && isValidAuthorizedAdmin(incoming()) &&
+        incoming().email == existing().email && incoming().role == existing().role &&
+        incoming().addedAtMs == existing().addedAtMs && isAdmin();
+      allow delete: if isValidEmailKey(adminEmail) && isAdmin() &&
+        adminEmail != 'junnelentoma@gmail.com' && adminEmail != 'entoma.junnel25@gmail.com';
+    }
+
+    // Strictly isolated per-user private vaults (invisible to public page and all other accounts)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create, update: if isValidId(userId) && isValidUserVaultSummary(incoming()) && isOwner(userId);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /memories/{memoryId} {
+        allow get: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(memoryId) && isValidMemory(incoming()) && isOwner(userId);
+        allow update: if isValidId(userId) && isValidId(memoryId) && isValidMemory(incoming()) &&
+          incoming().id == existing().id && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+      }
+
+      match /thumbnails/{thumbnailId} {
+        allow get: if isValidId(userId) && isValidId(thumbnailId) && isOwner(userId);
+        allow list: if false;
+        allow create, update: if isValidId(userId) && isValidId(thumbnailId) && isValidMediaThumbnail(incoming()) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(thumbnailId) && isOwner(userId);
+      }
+
+      match /albums/{albumId} {
+        allow get: if isValidId(userId) && isValidId(albumId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(albumId) && isValidAlbum(incoming()) && isOwner(userId);
+        allow update: if isValidId(userId) && isValidId(albumId) && isValidAlbum(incoming()) &&
+          incoming().id == existing().id && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(albumId) && isOwner(userId);
+      }
+
+      match /people/{personId} {
+        allow get: if isValidId(userId) && isValidId(personId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(personId) && isValidPerson(incoming()) && isOwner(userId);
+        allow update: if isValidId(userId) && isValidId(personId) && isValidPerson(incoming()) &&
+          incoming().id == existing().id && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(personId) && isOwner(userId);
+      }
+
+      match /backupLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(logId) && isValidBackupLog(incoming()) && isOwner(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+    }
+  }
+}
