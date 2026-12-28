@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Album, Memory, Person, ResolvedHolidayGreeting } from '../types';
-import { formatShortDate, mergeGalleryMemories } from '../utils/archive';
+import { formatShortDate, scopeAlbumsForViewer, scopeGalleryMemories } from '../utils/archive';
 import { getHolidayTheme } from '../utils/holiday';
 import { compressImageToDataUrl } from '../lib/mediaVault';
 import { MemoryMedia } from './MemoryMedia';
@@ -27,6 +27,44 @@ import { HolidayHeaderSticker } from './HolidayHeaderSticker';
 import { HolidayStickerArt } from './HolidayStickerArt';
 
 type PublicTab = 'gallery' | 'albums' | 'people';
+
+const CALM_HERO_QUOTES: ReadonlyArray<{ heading: string; body: string }> = [
+  {
+    heading: 'Hold onto the quiet moments.',
+    body: 'Time moves gently, yet the laughter we share lingers. In the middle of an ordinary day, may you always find something warm worth remembering.',
+  },
+  {
+    heading: 'Where the heart feels at rest.',
+    body: 'Some moments do not need grand words—just a steady hand, a quiet morning, and the gratitude of knowing you are right where you belong.',
+  },
+  {
+    heading: 'Collect light, not hurry.',
+    body: 'Slow down enough to notice the small kindnesses along the way. Every soft sunrise and shared smile quietly builds a life worth cherishing.',
+  },
+  {
+    heading: 'Peace lives in the simple things.',
+    body: 'What we treasure most is rarely loud. It is found in calm conversations, familiar places, and stories we keep close long after the day ends.',
+  },
+  {
+    heading: 'Grateful for every gentle chapter.',
+    body: 'Not every season looks the same, yet each one leaves a quiet gift behind. Keep the good close, breathe deeply, and trust what comes next.',
+  },
+  {
+    heading: 'Little moments make the whole story.',
+    body: 'When you look back on a life well lived, it is the unhurried afternoons and honest joy that shine brightest of all.',
+  },
+  {
+    heading: 'Keep what brings you peace.',
+    body: 'Let the rush fade into the background for a while. Here, every memory is a quiet pause—a reminder of how far love and patience have carried us.',
+  },
+];
+
+function getDailyHeroQuote(now: Date = new Date()): { heading: string; body: string } {
+  const start = new Date(now.getFullYear(), 0, 0);
+  const diffDays = Math.floor((now.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  const index = Math.abs(diffDays) % CALM_HERO_QUOTES.length;
+  return CALM_HERO_QUOTES[index];
+}
 
 interface PublicArchiveViewProps {
   memories: Memory[];
@@ -88,6 +126,7 @@ export function PublicArchiveView({
   const [nameSaving, setNameSaving] = useState(false);
 
   const isNonAdminSignedIn = Boolean(userEmail && userUid && !isAuthorizedAdmin);
+  const heroQuote = useMemo(() => getDailyHeroQuote(), []);
 
   const MAX_AVATAR_BYTES = 740000;
   const resolvedDisplayName = (userDisplayName || userEmail?.split('@')[0] || 'Member').trim();
@@ -153,24 +192,35 @@ export function PublicArchiveView({
   };
 
   const galleryItems = useMemo(
-    () => mergeGalleryMemories(memories, isNonAdminSignedIn ? privateMemories : []),
+    () => scopeGalleryMemories(memories, privateMemories, isNonAdminSignedIn),
     [memories, privateMemories, isNonAdminSignedIn]
   );
 
+  const visibleAlbums = useMemo(
+    () => scopeAlbumsForViewer(albums, privateMemories, isNonAdminSignedIn),
+    [albums, privateMemories, isNonAdminSignedIn]
+  );
+
   const featuredItem = useMemo(() => {
+    if (isNonAdminSignedIn) {
+      return (
+        galleryItems.find((item) => item.memory.isFavorite && item.memory.mediaType === 'photo') ||
+        galleryItems[0] ||
+        null
+      );
+    }
     return (
       galleryItems.find((item) => item.memory.id === 'mem_cliffside_sunset') ||
-      galleryItems.find((item) => !item.isPrivateOwned && item.memory.isFavorite && item.memory.mediaType === 'photo') ||
-      galleryItems.find((item) => !item.isPrivateOwned) ||
+      galleryItems.find((item) => item.memory.isFavorite && item.memory.mediaType === 'photo') ||
       galleryItems[0] ||
       null
     );
-  }, [galleryItems]);
+  }, [galleryItems, isNonAdminSignedIn]);
 
   const totalCount = galleryItems.length;
   const photoCount = galleryItems.filter((item) => item.memory.mediaType === 'photo').length;
   const videoCount = galleryItems.filter((item) => item.memory.mediaType === 'video').length;
-  const albumMap = useMemo(() => new Map(albums.map((a) => [a.id, a.title])), [albums]);
+  const albumMap = useMemo(() => new Map(visibleAlbums.map((a) => [a.id, a.title])), [visibleAlbums]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -331,31 +381,6 @@ export function PublicArchiveView({
       </header>
 
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 lg:py-10 space-y-10">
-        {isNonAdminSignedIn && (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200">
-            <div>
-              Signed in as <strong>{userEmail}</strong>. Photos you add appear right here in <strong>your Gallery only</strong> — never on the main public page or in other accounts.
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenPrivateUpload}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]"
-              >
-                <ImagePlus className="h-3.5 w-3.5" />
-                <span>Post to Gallery</span>
-              </button>
-              <button
-                type="button"
-                onClick={onSignOut}
-                className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-slate-900 dark:text-blue-200"
-              >
-                Sign Out
-              </button>
-            </div>
-          </div>
-        )}
-
         {activeHoliday && greetingVisible && tab === 'gallery' && (() => {
           const theme = getHolidayTheme(activeHoliday.stickerId);
           return (
@@ -420,10 +445,10 @@ export function PublicArchiveView({
                     Private photo &amp; video archive · Est. 2026
                   </p>
                   <h1 className="font-[family-name:var(--font-display)] text-4xl sm:text-[46px] font-semibold leading-[1.08] tracking-tight text-slate-900 dark:text-slate-50">
-                    Every chapter kept in clear focus.
+                    {heroQuote.heading}
                   </h1>
                   <p className="max-w-md text-[15px] leading-relaxed text-slate-600 dark:text-slate-400">
-                    A calm, searchable home for Jam and Junnel&apos;s pictures and videos—organized automatically with scene tagging, facial recognition, and secure cloud backup across devices.
+                    &ldquo;{heroQuote.body}&rdquo;
                   </p>
                 </div>
 
@@ -545,7 +570,7 @@ export function PublicArchiveView({
               <div className="bg-white p-5 dark:bg-[#111827]">
                 <p className="text-xs text-slate-500 dark:text-slate-400">Albums</p>
                 <p className="mt-1 font-mono text-2xl font-medium text-slate-900 dark:text-slate-100 tabular-nums">
-                  {albums.length}
+                  {visibleAlbums.length}
                 </p>
               </div>
             </section>
@@ -575,36 +600,39 @@ export function PublicArchiveView({
                     <option value="photo">Photos</option>
                     <option value="video">Videos &amp; Reels</option>
                     <option value="favorites">Favorites</option>
-                    {isNonAdminSignedIn && <option value="mine">My Posts (Only You)</option>}
                   </select>
 
-                  <select
-                    aria-label="Filter by album"
-                    value={albumFilter}
-                    onChange={(e) => setAlbumFilter(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-200"
-                  >
-                    <option value="all">All Albums</option>
-                    {albums.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.title}
-                      </option>
-                    ))}
-                  </select>
+                  {(!isNonAdminSignedIn || visibleAlbums.length > 0) && (
+                    <select
+                      aria-label="Filter by album"
+                      value={albumFilter}
+                      onChange={(e) => setAlbumFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-200"
+                    >
+                      <option value="all">All Albums</option>
+                      {visibleAlbums.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.title}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-                  <select
-                    aria-label="Filter by person"
-                    value={personFilter}
-                    onChange={(e) => setPersonFilter(e.target.value)}
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-200"
-                  >
-                    <option value="all">Everyone</option>
-                    {people.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
+                  {!isNonAdminSignedIn && people.length > 0 && (
+                    <select
+                      aria-label="Filter by person"
+                      value={personFilter}
+                      onChange={(e) => setPersonFilter(e.target.value)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-[#111827] dark:text-slate-200"
+                    >
+                      <option value="all">Everyone</option>
+                      {people.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
                   <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-[#111827]">
                     <button
@@ -784,46 +812,74 @@ export function PublicArchiveView({
                 Albums
               </h1>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Curated chapters from our travels, slow mornings, and video reels.
+                {isNonAdminSignedIn
+                  ? 'Albums for your own private Gallery posts.'
+                  : 'Curated chapters from our travels, slow mornings, and video reels.'}
               </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {albums.map((album) => {
-                const items = memories.filter((m) => m.albumId === album.id);
-                const cover = items.find((m) => m.id === album.coverMemoryId) || items[0];
-                return (
+            {visibleAlbums.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111827]">
+                <Lock className="h-6 w-6 text-slate-400 mb-3" />
+                <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100">
+                  No albums yet
+                </h2>
+                <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+                  {isNonAdminSignedIn
+                    ? 'Admin albums and posted pictures only appear on the main public webpage. Photos you post stay private inside your own Gallery.'
+                    : 'Albums published by the admin will appear here.'}
+                </p>
+                {isNonAdminSignedIn && (
                   <button
-                    key={album.id}
                     type="button"
-                    onClick={() => jumpToGalleryWithAlbum(album.id)}
-                    className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-slate-700"
+                    onClick={onOpenPrivateUpload}
+                    className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]"
                   >
-                    {cover ? (
-                      <MemoryMedia
-                        memory={cover}
-                        className="aspect-[16/9] w-full group-hover:[&_img]:scale-[1.03]"
-                        showBadge={false}
-                      />
-                    ) : (
-                      <div className="flex aspect-[16/9] w-full items-center justify-center bg-slate-100 text-xs text-slate-400 dark:bg-slate-800">
-                        No photos yet
-                      </div>
-                    )}
-                    <div className="p-5 space-y-1.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-400">
-                        {album.category.replace('-', ' ')} · {items.length} memories
-                      </div>
-                      <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100">
-                        {album.title}
-                      </h2>
-                      <p className="text-sm text-slate-600 dark:text-slate-400">
-                        {album.description}
-                      </p>
-                    </div>
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    <span>Post to Gallery</span>
                   </button>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {visibleAlbums.map((album) => {
+                  const items = galleryItems.filter(({ memory: m }) => m.albumId === album.id);
+                  const coverItem =
+                    items.find(({ memory: m }) => m.id === album.coverMemoryId) || items[0];
+                  return (
+                    <button
+                      key={album.id}
+                      type="button"
+                      onClick={() => jumpToGalleryWithAlbum(album.id)}
+                      className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-slate-700"
+                    >
+                      {coverItem ? (
+                        <MemoryMedia
+                          memory={coverItem.memory}
+                          privateVaultUid={coverItem.isPrivateOwned ? userUid : null}
+                          className="aspect-[16/9] w-full group-hover:[&_img]:scale-[1.03]"
+                          showBadge={false}
+                        />
+                      ) : (
+                        <div className="flex aspect-[16/9] w-full items-center justify-center bg-slate-100 text-xs text-slate-400 dark:bg-slate-800">
+                          No photos yet
+                        </div>
+                      )}
+                      <div className="p-5 space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-[0.07em] text-slate-400">
+                          {album.category.replace('-', ' ')} · {items.length} memories
+                        </div>
+                        <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100">
+                          {album.title}
+                        </h2>
+                        <p className="text-sm text-slate-600 dark:text-slate-400">
+                          {album.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
         )}
 
@@ -835,7 +891,7 @@ export function PublicArchiveView({
               </h1>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                 {isNonAdminSignedIn
-                  ? 'Manage your own profile picture and browse archive profiles.'
+                  ? 'Manage your personal profile and photo.'
                   : 'Browse the archive by who appears in each memory.'}
               </p>
             </div>
@@ -996,12 +1052,7 @@ export function PublicArchiveView({
               </div>
             )}
 
-            <div className="space-y-3">
-              {isNonAdminSignedIn && (
-                <h2 className="text-xs font-semibold uppercase tracking-[0.07em] text-slate-400">
-                  Archive People
-                </h2>
-              )}
+            {!isNonAdminSignedIn && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {people.map((person) => {
                   const count = memories.filter((m) => m.personIds.includes(person.id)).length;
@@ -1032,7 +1083,7 @@ export function PublicArchiveView({
                   );
                 })}
               </div>
-            </div>
+            )}
           </section>
         )}
       </main>

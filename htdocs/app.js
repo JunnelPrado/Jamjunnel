@@ -11839,21 +11839,32 @@ function parseArchiveImport(rawJson) {
 		people: people.filter((p) => p && typeof p.id === "string" && typeof p.name === "string")
 	};
 }
-function mergeGalleryMemories(publicMemories, privateMemories = []) {
-	const seenPublicIds = /* @__PURE__ */ new Set();
+/**
+* Strictly isolates gallery items by viewer role:
+* - Main public webpage (signed out / admin preview): only admin-published public memories.
+* - Non-admin Gmail accounts: only that account's own private memories (never admin posts).
+*/
+function scopeGalleryMemories(publicMemories, privateMemories, isNonAdminSignedIn) {
+	const source = isNonAdminSignedIn ? privateMemories : publicMemories;
+	const seen = /* @__PURE__ */ new Set();
 	const items = [];
-	for (const m of publicMemories) if (!seenPublicIds.has(m.id)) {
-		seenPublicIds.add(m.id);
+	for (const m of source) if (!seen.has(m.id)) {
+		seen.add(m.id);
 		items.push({
 			memory: m,
-			isPrivateOwned: false
+			isPrivateOwned: isNonAdminSignedIn
 		});
 	}
-	for (const m of privateMemories) if (!seenPublicIds.has(m.id)) items.push({
-		memory: m,
-		isPrivateOwned: true
-	});
 	return items.sort((a, b) => (b.memory.capturedAt || "").localeCompare(a.memory.capturedAt || "") || b.memory.createdAtMs - a.memory.createdAtMs);
+}
+/**
+* Strictly isolates albums by viewer role so non-admin accounts never see admin albums or covers.
+*/
+function scopeAlbumsForViewer(publicAlbums, privateMemories, isNonAdminSignedIn) {
+	if (!isNonAdminSignedIn) return publicAlbums;
+	const ownAlbumIds = new Set(privateMemories.map((m) => m.albumId).filter((id) => Boolean(id)));
+	if (ownAlbumIds.size === 0) return [];
+	return publicAlbums.filter((a) => ownAlbumIds.has(a.id));
 }
 function formatDisplayNameFromEmail(email, authDisplayName) {
 	const cleanDisplay = (authDisplayName || "").trim();
@@ -19735,9 +19746,6 @@ TwitterAuthProvider.PROVIDER_ID = "twitter.com";
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
-async function signUp(auth, request) {
-	return _performSignInRequest(auth, "POST", "/v1/accounts:signUp", _addTidIfNecessary(auth, request));
-}
 /**
 * @license
 * Copyright 2020 Google LLC
@@ -19936,23 +19944,6 @@ async function _signInWithCredential(auth, credential, bypassAuthState = false) 
 	return userCredential;
 }
 /**
-* Asynchronously signs in with the given credentials.
-*
-* @remarks
-* An {@link AuthProvider} can be used to generate the credential.
-*
-* This method is not supported by {@link Auth} instances created with a
-* {@link @firebase/app#FirebaseServerApp}.
-*
-* @param auth - The {@link Auth} instance.
-* @param credential - The auth credential.
-*
-* @public
-*/
-async function signInWithCredential(auth, credential) {
-	return _signInWithCredential(_castAuth(auth), credential);
-}
-/**
 * @license
 * Copyright 2020 Google LLC
 *
@@ -20032,89 +20023,6 @@ async function signInWithCredential(auth, credential) {
 * See the License for the specific language governing permissions and
 * limitations under the License.
 */
-/**
-* Updates the password policy cached in the {@link Auth} instance if a policy is already
-* cached for the project or tenant.
-*
-* @remarks
-* We only fetch the password policy if the password did not meet policy requirements and
-* there is an existing policy cached. A developer must call validatePassword at least
-* once for the cache to be automatically updated.
-*
-* @param auth - The {@link Auth} instance.
-*
-* @private
-*/
-async function recachePasswordPolicy(auth) {
-	const authInternal = _castAuth(auth);
-	if (authInternal._getPasswordPolicyInternal()) await authInternal._updatePasswordPolicy();
-}
-/**
-* Creates a new user account associated with the specified email address and password.
-*
-* @remarks
-* On successful creation of the user account, this user will also be signed in to your application.
-*
-* User account creation can fail if the account already exists or the password is invalid.
-*
-* This method is not supported on {@link Auth} instances created with a
-* {@link @firebase/app#FirebaseServerApp}.
-*
-* Note: The email address acts as a unique identifier for the user and enables an email-based
-* password reset. This function will create a new user account and set the initial user password.
-*
-* @param auth - The {@link Auth} instance.
-* @param email - The user's email address.
-* @param password - The user's chosen password.
-*
-* @public
-*/
-async function createUserWithEmailAndPassword(auth, email, password) {
-	if (_isFirebaseServerApp(auth.app)) return Promise.reject(_serverAppCurrentUserOperationNotSupportedError(auth));
-	const authInternal = _castAuth(auth);
-	const response = await handleRecaptchaFlow(authInternal, {
-		returnSecureToken: true,
-		email,
-		password,
-		clientType: "CLIENT_TYPE_WEB"
-	}, "signUpPassword", signUp, "EMAIL_PASSWORD_PROVIDER").catch((error) => {
-		if (error.code === `auth/password-does-not-meet-requirements`) recachePasswordPolicy(auth);
-		throw error;
-	});
-	const userCredential = await UserCredentialImpl._fromIdTokenResponse(authInternal, "signIn", response);
-	await authInternal._updateCurrentUser(userCredential.user);
-	return userCredential;
-}
-/**
-* Asynchronously signs in using an email and password.
-*
-* @remarks
-* Fails with an error if the email address and password do not match. When
-* {@link https://cloud.google.com/identity-platform/docs/admin/email-enumeration-protection | Email Enumeration Protection}
-* is enabled, this method fails with "auth/invalid-credential" in case of an invalid
-* email/password.
-*
-* This method is not supported on {@link Auth} instances created with a
-* {@link @firebase/app#FirebaseServerApp}.
-*
-* Note: The user's password is NOT the password used to access the user's email account. The
-* email address serves as a unique identifier for the user, and the password is used to access
-* the user's account in your Firebase project. See also: {@link createUserWithEmailAndPassword}.
-*
-*
-* @param auth - The {@link Auth} instance.
-* @param email - The users email address.
-* @param password - The users password.
-*
-* @public
-*/
-function signInWithEmailAndPassword(auth, email, password) {
-	if (_isFirebaseServerApp(auth.app)) return Promise.reject(_serverAppCurrentUserOperationNotSupportedError(auth));
-	return signInWithCredential(getModularInstance(auth), EmailAuthProvider.credential(email, password)).catch(async (error) => {
-		if (error.code === `auth/password-does-not-meet-requirements`) recachePasswordPolicy(auth);
-		throw error;
-	});
-}
 /**
 * @license
 * Copyright 2020 Google LLC
@@ -52027,16 +51935,6 @@ async function signInWithGooglePopup() {
 	const provider = new GoogleAuthProvider();
 	provider.setCustomParameters({ prompt: "select_account" });
 	return (await signInWithPopup(fb.auth, provider)).user;
-}
-async function signInWithEmail(email, password) {
-	const fb = ensureFirebase();
-	if (!fb) throw new Error("Cloud authentication is unavailable.");
-	return (await signInWithEmailAndPassword(fb.auth, email.trim(), password)).user;
-}
-async function registerWithEmail(email, password) {
-	const fb = ensureFirebase();
-	if (!fb) throw new Error("Cloud authentication is unavailable.");
-	return (await createUserWithEmailAndPassword(fb.auth, email.trim(), password)).user;
 }
 async function signOutUser() {
 	const fb = ensureFirebase();
@@ -89305,34 +89203,15 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 function formatAuthError(err) {
 	const code = typeof err === "object" && err && "code" in err ? String(err.code) : "";
 	const message = typeof err === "object" && err && "message" in err ? String(err.message) : "";
-	if (code === "auth/unauthorized-domain" || message.includes("auth/unauthorized-domain")) return `This domain (${typeof window !== "undefined" ? window.location.hostname : "this domain"}) is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains, or sign in with Email & Password below.`;
-	if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") return "Incorrect email or password.";
+	if (code === "auth/unauthorized-domain" || message.includes("auth/unauthorized-domain")) return `This domain (${typeof window !== "undefined" ? window.location.hostname : "this domain"}) is not authorized in Firebase Authentication. Add it under Firebase Console → Authentication → Settings → Authorized domains.`;
 	if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return "Google sign-in popup was closed before finishing.";
-	if (code === "auth/popup-blocked") return "Pop-up blocked by browser. Allow pop-ups for this site or use Email & Password.";
-	if (code === "auth/email-already-in-use") return "An account with this email already exists. Try signing in instead.";
-	if (code === "auth/operation-not-allowed") return "Email & Password sign-in is not enabled on this Firebase project. Use Continue with Google above.";
-	return message || "Authentication failed.";
+	if (code === "auth/popup-blocked") return "Pop-up blocked by browser. Please allow pop-ups for this site and try again.";
+	return message || "Google sign-in failed.";
 }
 function LoginModal({ open, onClose, onSuccess }) {
-	const [mode, setMode] = import_react.useState("signin");
-	const [email, setEmail] = import_react.useState("");
-	const [password, setPassword] = import_react.useState("");
 	const [busy, setBusy] = import_react.useState(false);
 	const [error, setError] = import_react.useState(null);
 	if (!open) return null;
-	const handleSubmit = async (e) => {
-		e.preventDefault();
-		setBusy(true);
-		setError(null);
-		try {
-			onSuccess(`Signed in as ${(mode === "signin" ? await signInWithEmail(email, password) : await registerWithEmail(email, password)).email}`);
-			onClose();
-		} catch (err) {
-			setError(formatAuthError(err));
-		} finally {
-			setBusy(false);
-		}
-	};
 	const handleGoogle = async () => {
 		setBusy(true);
 		setError(null);
@@ -89361,10 +89240,10 @@ function LoginModal({ open, onClose, onSuccess }) {
 					className: "flex items-start justify-between",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 						className: "font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100",
-						children: mode === "signin" ? "Sign In" : "Create Account"
+						children: "Sign In"
 					}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 						className: "mt-1 text-xs text-slate-500 dark:text-slate-400",
-						children: "Admins manage the main archive. Other Gmail accounts get their own private memories space."
+						children: "Admins manage the main archive. Other Gmail accounts get their own private Gallery and profile."
 					})] }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
 						onClick: onClose,
@@ -89378,91 +89257,11 @@ function LoginModal({ open, onClose, onSuccess }) {
 					onClick: handleGoogle,
 					disabled: busy,
 					className: "flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800",
-					children: "Continue with Google"
+					children: busy ? "Signing in…" : "Continue with Google"
 				}),
-				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-					className: "relative flex items-center py-1",
-					children: [
-						/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "flex-1 border-t border-slate-200 dark:border-slate-800" }),
-						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
-							className: "px-3 text-[11px] uppercase tracking-[0.08em] text-slate-400",
-							children: "or"
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("div", { className: "flex-1 border-t border-slate-200 dark:border-slate-800" })
-					]
-				}),
-				/* @__PURE__ */ import_jsx_runtime.jsxs("form", {
-					onSubmit: handleSubmit,
-					className: "space-y-3",
-					children: [
-						/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-							className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
-							children: "Email"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-							type: "email",
-							required: true,
-							value: email,
-							onChange: (e) => {
-								setEmail(e.target.value);
-								if (error) setError(null);
-							},
-							placeholder: "name@example.com",
-							className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-						})] }),
-						/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-							className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
-							children: "Password"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-							type: "password",
-							required: true,
-							minLength: 6,
-							value: password,
-							onChange: (e) => {
-								setPassword(e.target.value);
-								if (error) setError(null);
-							},
-							placeholder: "At least 6 characters",
-							className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-						})] }),
-						error && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-							className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
-							children: error
-						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "submit",
-							disabled: busy,
-							className: "w-full rounded-lg bg-[#1E40AF] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB]",
-							children: busy ? "Signing in…" : mode === "signin" ? "Sign In" : "Create Account"
-						})
-					]
-				}),
-				/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-					className: "text-center text-xs text-slate-500 dark:text-slate-400",
-					children: mode === "signin" ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
-						"Need an account?",
-						" ",
-						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: () => {
-								setMode("register");
-								setError(null);
-							},
-							className: "font-medium text-[#1E40AF] hover:underline dark:text-[#60A5FA]",
-							children: "Register"
-						})
-					] }) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
-						"Already have an account?",
-						" ",
-						/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-							type: "button",
-							onClick: () => {
-								setMode("signin");
-								setError(null);
-							},
-							className: "font-medium text-[#1E40AF] hover:underline dark:text-[#60A5FA]",
-							children: "Sign in"
-						})
-					] })
+				error && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+					children: error
 				})
 			]
 		})]
@@ -90622,6 +90421,41 @@ function HolidayHeaderSticker({ greeting, popoverAlign = "right" }) {
 	});
 }
 // src/components/PublicArchiveView.tsx
+var CALM_HERO_QUOTES = [
+	{
+		heading: "Hold onto the quiet moments.",
+		body: "Time moves gently, yet the laughter we share lingers. In the middle of an ordinary day, may you always find something warm worth remembering."
+	},
+	{
+		heading: "Where the heart feels at rest.",
+		body: "Some moments do not need grand words—just a steady hand, a quiet morning, and the gratitude of knowing you are right where you belong."
+	},
+	{
+		heading: "Collect light, not hurry.",
+		body: "Slow down enough to notice the small kindnesses along the way. Every soft sunrise and shared smile quietly builds a life worth cherishing."
+	},
+	{
+		heading: "Peace lives in the simple things.",
+		body: "What we treasure most is rarely loud. It is found in calm conversations, familiar places, and stories we keep close long after the day ends."
+	},
+	{
+		heading: "Grateful for every gentle chapter.",
+		body: "Not every season looks the same, yet each one leaves a quiet gift behind. Keep the good close, breathe deeply, and trust what comes next."
+	},
+	{
+		heading: "Little moments make the whole story.",
+		body: "When you look back on a life well lived, it is the unhurried afternoons and honest joy that shine brightest of all."
+	},
+	{
+		heading: "Keep what brings you peace.",
+		body: "Let the rush fade into the background for a while. Here, every memory is a quiet pause—a reminder of how far love and patience have carried us."
+	}
+];
+function getDailyHeroQuote(now = /* @__PURE__ */ new Date()) {
+	const start = new Date(now.getFullYear(), 0, 0);
+	const diffDays = Math.floor((now.getTime() - start.getTime()) / 864e5);
+	return CALM_HERO_QUOTES[Math.abs(diffDays) % CALM_HERO_QUOTES.length];
+}
 function PublicArchiveView({ memories, privateMemories = [], userUid = null, albums, people, isDark, isAuthorizedAdmin, userEmail, userDisplayName = "", userProfileAvatar = null, onUpdateUserProfile, activeHoliday, onToggleTheme, onOpenLogin, onOpenAdminConsole, onOpenPrivateUpload, onTogglePrivateFavorite, onDeletePrivateMemory, onSignOut, onOpenMemory }) {
 	const [tab, setTab] = import_react.useState("gallery");
 	const [search, setSearch] = import_react.useState("");
@@ -90637,6 +90471,7 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 	const [draftSelfName, setDraftSelfName] = import_react.useState("");
 	const [nameSaving, setNameSaving] = import_react.useState(false);
 	const isNonAdminSignedIn = Boolean(userEmail && userUid && !isAuthorizedAdmin);
+	const heroQuote = import_react.useMemo(() => getDailyHeroQuote(), []);
 	const MAX_AVATAR_BYTES = 74e4;
 	const resolvedDisplayName = (userDisplayName || userEmail?.split("@")[0] || "Member").trim();
 	const selfInitials = resolvedDisplayName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "M";
@@ -90692,18 +90527,24 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 			behavior: "smooth"
 		});
 	};
-	const galleryItems = import_react.useMemo(() => mergeGalleryMemories(memories, isNonAdminSignedIn ? privateMemories : []), [
+	const galleryItems = import_react.useMemo(() => scopeGalleryMemories(memories, privateMemories, isNonAdminSignedIn), [
 		memories,
 		privateMemories,
 		isNonAdminSignedIn
 	]);
+	const visibleAlbums = import_react.useMemo(() => scopeAlbumsForViewer(albums, privateMemories, isNonAdminSignedIn), [
+		albums,
+		privateMemories,
+		isNonAdminSignedIn
+	]);
 	const featuredItem = import_react.useMemo(() => {
-		return galleryItems.find((item) => item.memory.id === "mem_cliffside_sunset") || galleryItems.find((item) => !item.isPrivateOwned && item.memory.isFavorite && item.memory.mediaType === "photo") || galleryItems.find((item) => !item.isPrivateOwned) || galleryItems[0] || null;
-	}, [galleryItems]);
+		if (isNonAdminSignedIn) return galleryItems.find((item) => item.memory.isFavorite && item.memory.mediaType === "photo") || galleryItems[0] || null;
+		return galleryItems.find((item) => item.memory.id === "mem_cliffside_sunset") || galleryItems.find((item) => item.memory.isFavorite && item.memory.mediaType === "photo") || galleryItems[0] || null;
+	}, [galleryItems, isNonAdminSignedIn]);
 	const totalCount = galleryItems.length;
 	const photoCount = galleryItems.filter((item) => item.memory.mediaType === "photo").length;
 	const videoCount = galleryItems.filter((item) => item.memory.mediaType === "video").length;
-	const albumMap = import_react.useMemo(() => new Map(albums.map((a) => [a.id, a.title])), [albums]);
+	const albumMap = import_react.useMemo(() => new Map(visibleAlbums.map((a) => [a.id, a.title])), [visibleAlbums]);
 	const filtered = import_react.useMemo(() => {
 		const q = search.trim().toLowerCase();
 		return galleryItems.filter(({ memory: m, isPrivateOwned }) => {
@@ -90876,29 +90717,6 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 			/* @__PURE__ */ import_jsx_runtime.jsxs("main", {
 				className: "mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 lg:py-10 space-y-10",
 				children: [
-					isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200",
-						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [
-							"Signed in as ",
-							/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: userEmail }),
-							". Photos you add appear right here in ",
-							/* @__PURE__ */ import_jsx_runtime.jsx("strong", { children: "your Gallery only" }),
-							" — never on the main public page or in other accounts."
-						] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center gap-2 shrink-0",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-								type: "button",
-								onClick: onOpenPrivateUpload,
-								className: "inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Post to Gallery" })]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: onSignOut,
-								className: "rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-800 hover:bg-blue-100 dark:border-blue-500/40 dark:bg-slate-900 dark:text-blue-200",
-								children: "Sign Out"
-							})]
-						})]
-					}),
 					activeHoliday && greetingVisible && tab === "gallery" && (() => {
 						const theme = getHolidayTheme(activeHoliday.stickerId);
 						return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -90963,11 +90781,15 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 										}),
 										/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
 											className: "font-[family-name:var(--font-display)] text-4xl sm:text-[46px] font-semibold leading-[1.08] tracking-tight text-slate-900 dark:text-slate-50",
-											children: "Every chapter kept in clear focus."
+											children: heroQuote.heading
 										}),
-										/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										/* @__PURE__ */ import_jsx_runtime.jsxs("p", {
 											className: "max-w-md text-[15px] leading-relaxed text-slate-600 dark:text-slate-400",
-											children: "A calm, searchable home for Jam and Junnel's pictures and videos—organized automatically with scene tagging, facial recognition, and secure cloud backup across devices."
+											children: [
+												"“",
+												heroQuote.body,
+												"”"
+											]
 										})
 									]
 								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -91083,7 +90905,7 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 										children: "Albums"
 									}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 										className: "mt-1 font-mono text-2xl font-medium text-slate-900 dark:text-slate-100 tabular-nums",
-										children: albums.length
+										children: visibleAlbums.length
 									})]
 								})
 							]
@@ -91126,14 +90948,10 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 												/* @__PURE__ */ import_jsx_runtime.jsx("option", {
 													value: "favorites",
 													children: "Favorites"
-												}),
-												isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsx("option", {
-													value: "mine",
-													children: "My Posts (Only You)"
 												})
 											]
 										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("select", {
+										(!isNonAdminSignedIn || visibleAlbums.length > 0) && /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
 											"aria-label": "Filter by album",
 											value: albumFilter,
 											onChange: (e) => setAlbumFilter(e.target.value),
@@ -91141,12 +90959,12 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 											children: [/* @__PURE__ */ import_jsx_runtime.jsx("option", {
 												value: "all",
 												children: "All Albums"
-											}), albums.map((a) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+											}), visibleAlbums.map((a) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
 												value: a.id,
 												children: a.title
 											}, a.id))]
 										}),
-										/* @__PURE__ */ import_jsx_runtime.jsxs("select", {
+										!isNonAdminSignedIn && people.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
 											"aria-label": "Filter by person",
 											value: personFilter,
 											onChange: (e) => setPersonFilter(e.target.value),
@@ -91314,18 +91132,38 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 							children: "Albums"
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 							className: "mt-1 text-sm text-slate-500 dark:text-slate-400",
-							children: "Curated chapters from our travels, slow mornings, and video reels."
-						})] }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							children: isNonAdminSignedIn ? "Albums for your own private Gallery posts." : "Curated chapters from our travels, slow mornings, and video reels."
+						})] }), visibleAlbums.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#111827]",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "h-6 w-6 text-slate-400 mb-3" }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+									className: "font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100",
+									children: "No albums yet"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "mt-2 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400",
+									children: isNonAdminSignedIn ? "Admin albums and posted pictures only appear on the main public webpage. Photos you post stay private inside your own Gallery." : "Albums published by the admin will appear here."
+								}),
+								isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									onClick: onOpenPrivateUpload,
+									className: "mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Post to Gallery" })]
+								})
+							]
+						}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 							className: "grid grid-cols-1 md:grid-cols-2 gap-6",
-							children: albums.map((album) => {
-								const items = memories.filter((m) => m.albumId === album.id);
-								const cover = items.find((m) => m.id === album.coverMemoryId) || items[0];
+							children: visibleAlbums.map((album) => {
+								const items = galleryItems.filter(({ memory: m }) => m.albumId === album.id);
+								const coverItem = items.find(({ memory: m }) => m.id === album.coverMemoryId) || items[0];
 								return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 									type: "button",
 									onClick: () => jumpToGalleryWithAlbum(album.id),
 									className: "group overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-slate-700",
-									children: [cover ? /* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
-										memory: cover,
+									children: [coverItem ? /* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
+										memory: coverItem.memory,
+										privateVaultUid: coverItem.isPrivateOwned ? userUid : null,
 										className: "aspect-[16/9] w-full group-hover:[&_img]:scale-[1.03]",
 										showBadge: false
 									}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
@@ -91365,7 +91203,7 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 								children: "People"
 							}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 								className: "mt-1 text-sm text-slate-500 dark:text-slate-400",
-								children: isNonAdminSignedIn ? "Manage your own profile picture and browse archive profiles." : "Browse the archive by who appears in each memory."
+								children: isNonAdminSignedIn ? "Manage your personal profile and photo." : "Browse the archive by who appears in each memory."
 							})] }),
 							isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "space-y-3",
@@ -91497,48 +91335,42 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 									})]
 								})]
 							}),
-							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-								className: "space-y-3",
-								children: [isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-									className: "text-xs font-semibold uppercase tracking-[0.07em] text-slate-400",
-									children: "Archive People"
-								}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
-									className: "grid grid-cols-1 md:grid-cols-2 gap-6",
-									children: people.map((person) => {
-										const count = memories.filter((m) => m.personIds.includes(person.id)).length;
-										return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-											type: "button",
-											onClick: () => jumpToGalleryWithPerson(person.id),
-											className: "flex items-start gap-5 rounded-xl border border-slate-200 bg-white p-6 text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-slate-700",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx(PersonAvatar, {
-												person,
-												className: "h-20 w-20 rounded-full object-cover border border-slate-200 shrink-0 dark:border-slate-700",
-												fallbackClassName: "flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-slate-100 text-2xl font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-											}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-												className: "min-w-0 space-y-1",
-												children: [
-													/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
-														className: "font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100",
-														children: person.name
-													}),
-													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-														className: "text-xs text-slate-500 dark:text-slate-400",
-														children: [
-															person.relationship,
-															" · ",
-															count,
-															" memories"
-														]
-													}),
-													/* @__PURE__ */ import_jsx_runtime.jsx("p", {
-														className: "pt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-400",
-														children: person.notes
-													})
-												]
-											})]
-										}, person.id);
-									})
-								})]
+							!isNonAdminSignedIn && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "grid grid-cols-1 md:grid-cols-2 gap-6",
+								children: people.map((person) => {
+									const count = memories.filter((m) => m.personIds.includes(person.id)).length;
+									return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => jumpToGalleryWithPerson(person.id),
+										className: "flex items-start gap-5 rounded-xl border border-slate-200 bg-white p-6 text-left transition-colors hover:border-slate-300 dark:border-slate-800 dark:bg-[#111827] dark:hover:border-slate-700",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(PersonAvatar, {
+											person,
+											className: "h-20 w-20 rounded-full object-cover border border-slate-200 shrink-0 dark:border-slate-700",
+											fallbackClassName: "flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-slate-100 text-2xl font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "min-w-0 space-y-1",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+													className: "font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100",
+													children: person.name
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "text-xs text-slate-500 dark:text-slate-400",
+													children: [
+														person.relationship,
+														" · ",
+														count,
+														" memories"
+													]
+												}),
+												/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+													className: "pt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-400",
+													children: person.notes
+												})
+											]
+										})]
+									}, person.id);
+								})
 							})
 						]
 					})
@@ -93281,7 +93113,7 @@ function App() {
 	const showAdminConsole = appMode === "admin" && isAuthorizedAdmin;
 	const isNonAdminSignedIn = Boolean(authUser?.uid && !isAuthorizedAdmin);
 	const activeHoliday = import_react.useMemo(() => resolveActiveHolidayGreeting(holidayConfig, /* @__PURE__ */ new Date()), [holidayConfig, calendarDayKey]);
-	const galleryItems = import_react.useMemo(() => mergeGalleryMemories(memories, isNonAdminSignedIn ? privateMemories : []), [
+	const galleryItems = import_react.useMemo(() => scopeGalleryMemories(memories, privateMemories, isNonAdminSignedIn), [
 		memories,
 		privateMemories,
 		isNonAdminSignedIn
@@ -93293,11 +93125,11 @@ function App() {
 		stickerId: activeHoliday?.stickerId
 	}), !showAdminConsole ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
 		/* @__PURE__ */ import_jsx_runtime.jsx(PublicArchiveView, {
-			memories,
+			memories: isNonAdminSignedIn ? [] : memories,
 			privateMemories: isNonAdminSignedIn ? privateMemories : [],
 			userUid: authUser?.uid || null,
-			albums,
-			people,
+			albums: isNonAdminSignedIn ? [] : albums,
+			people: isNonAdminSignedIn ? [] : people,
 			isDark,
 			isAuthorizedAdmin,
 			userEmail: authUser?.email || null,

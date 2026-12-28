@@ -13,6 +13,8 @@ import {
   parseArchiveImport,
   reorderWidgets,
   resolveAssetKey,
+  scopeAlbumsForViewer,
+  scopeGalleryMemories,
   stripLegacySeedMemories,
   toggleWidgetSize,
   toggleWidgetVisibility,
@@ -372,6 +374,31 @@ describe('utilities and import/export', () => {
     assert.equal(formatDisplayNameFromEmail('jane.doe_99@gmail.com', ''), 'Jane Doe 99');
     assert.equal(formatDisplayNameFromEmail('alex-reyes@gmail.com'), 'Alex Reyes');
     assert.equal(formatDisplayNameFromEmail(''), 'Member');
+  });
+
+  it('strictly isolates admin posts and albums to the main public webpage only', () => {
+    const adminPost = TEST_MEMORIES[5];
+    const nonAdminPost: Memory = {
+      ...TEST_MEMORIES[5],
+      id: 'mem_nonadmin_private_1',
+      title: 'Private Non-Admin Photo',
+      albumId: null,
+      capturedAt: '2026-12-28',
+      createdAtMs: 1798400000000,
+    };
+
+    const publicViewItems = scopeGalleryMemories([adminPost], [nonAdminPost], false);
+    assert.equal(publicViewItems.length, 1);
+    assert.equal(publicViewItems[0].memory.id, adminPost.id);
+    assert.equal(publicViewItems[0].isPrivateOwned, false);
+
+    const nonAdminItems = scopeGalleryMemories([adminPost], [nonAdminPost], true);
+    assert.equal(nonAdminItems.length, 1);
+    assert.equal(nonAdminItems[0].memory.id, nonAdminPost.id);
+    assert.equal(nonAdminItems[0].isPrivateOwned, true);
+
+    assert.equal(scopeAlbumsForViewer(SEED_ALBUMS, [nonAdminPost], false).length, SEED_ALBUMS.length);
+    assert.equal(scopeAlbumsForViewer(SEED_ALBUMS, [nonAdminPost], true).length, 0);
   });
 });
 

@@ -650,6 +650,48 @@ export function mergeGalleryMemories(
   );
 }
 
+/**
+ * Strictly isolates gallery items by viewer role:
+ * - Main public webpage (signed out / admin preview): only admin-published public memories.
+ * - Non-admin Gmail accounts: only that account's own private memories (never admin posts).
+ */
+export function scopeGalleryMemories(
+  publicMemories: Memory[],
+  privateMemories: Memory[],
+  isNonAdminSignedIn: boolean
+): GalleryMemoryItem[] {
+  const source = isNonAdminSignedIn ? privateMemories : publicMemories;
+  const seen = new Set<string>();
+  const items: GalleryMemoryItem[] = [];
+  for (const m of source) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      items.push({ memory: m, isPrivateOwned: isNonAdminSignedIn });
+    }
+  }
+  return items.sort(
+    (a, b) =>
+      (b.memory.capturedAt || '').localeCompare(a.memory.capturedAt || '') ||
+      b.memory.createdAtMs - a.memory.createdAtMs
+  );
+}
+
+/**
+ * Strictly isolates albums by viewer role so non-admin accounts never see admin albums or covers.
+ */
+export function scopeAlbumsForViewer(
+  publicAlbums: Album[],
+  privateMemories: Memory[],
+  isNonAdminSignedIn: boolean
+): Album[] {
+  if (!isNonAdminSignedIn) return publicAlbums;
+  const ownAlbumIds = new Set(
+    privateMemories.map((m) => m.albumId).filter((id): id is string => Boolean(id))
+  );
+  if (ownAlbumIds.size === 0) return [];
+  return publicAlbums.filter((a) => ownAlbumIds.has(a.id));
+}
+
 export function formatDisplayNameFromEmail(
   email: string | null | undefined,
   authDisplayName?: string | null

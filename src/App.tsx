@@ -30,13 +30,13 @@ import {
   formatDisplayNameFromEmail,
   makeId,
   memoriesToCsv,
-  mergeGalleryMemories,
   normalizeMemoryPeopleLinks,
   normalizePeopleArchive,
   normalizeTag,
   parseArchiveImport,
   reorderWidgets,
   resolveAssetKey,
+  scopeGalleryMemories,
   stripLegacySeedMemories,
   toggleWidgetSize,
   toggleWidgetVisibility,
@@ -986,7 +986,7 @@ export default function App() {
   );
 
   const galleryItems = useMemo(
-    () => mergeGalleryMemories(memories, isNonAdminSignedIn ? privateMemories : []),
+    () => scopeGalleryMemories(memories, privateMemories, isNonAdminSignedIn),
     [memories, privateMemories, isNonAdminSignedIn]
   );
   const publicMemoryIndex = publicSelection
@@ -1011,11 +1011,11 @@ export default function App() {
       {!showAdminConsole ? (
         <>
           <PublicArchiveView
-            memories={memories}
+            memories={isNonAdminSignedIn ? [] : memories}
             privateMemories={isNonAdminSignedIn ? privateMemories : []}
             userUid={authUser?.uid || null}
-            albums={albums}
-            people={people}
+            albums={isNonAdminSignedIn ? [] : albums}
+            people={isNonAdminSignedIn ? [] : people}
             isDark={isDark}
             isAuthorizedAdmin={isAuthorizedAdmin}
             userEmail={authUser?.email || null}
