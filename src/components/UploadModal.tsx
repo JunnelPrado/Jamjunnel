@@ -1,5 +1,15 @@
-import { useState } from 'react';
-import { HardDriveUpload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  ExternalLink,
+  HardDriveUpload,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  RefreshCw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import type { Album, Memory, Person } from '../types';
 import {
   compressImageToDataUrl,
@@ -7,8 +17,12 @@ import {
   saveMediaBlob,
   saveThumbnail,
 } from '../lib/mediaVault';
+import {
+  reverseGeocodeLocation,
+  searchLocations,
+  type LocationSuggestion,
+} from '../lib/locationApi';
 import { makeId, normalizeTags, simpleChecksum } from '../utils/archive';
-
 import { MAX_CLOUD_VIDEO_BYTES } from '../lib/firebase';
 
 interface UploadModalProps {
@@ -42,10 +56,199 @@ export function UploadModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Location search state
+  const [locationResults, setLocationResults] = useState<LocationSuggestion[]>([]);
+  const [locationMenuOpen, setLocationMenuOpen] = useState(false);
+  const [locationSearching, setLocationSearching] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
+  const [selectedCoords, setSelectedCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const skipNextSearchRef = useRef(false);
+  const locationBoxRef = useRef<HTMLDivElement | null>(null);
+
+  // AI caption suggestions state
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!locationMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (locationBoxRef.current && !locationBoxRef.current.contains(e.target as Node)) {
+        setLocationMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [locationMenuOpen]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+    const q = location.trim();
+    if (q.length < 2) {
+      setLocationResults([]);
+      setLocationSearching(false);
+      setLocationError(null);
+      return;
+    }
+    if (!locationMenuOpen) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLocationSearching(true);
+      setLocationError(null);
+      try {
+        const results = await searchLocations(q, controller.signal);
+        setLocationResults(results);
+      } catch (err: any) {
+        if (err?.name !== 'AbortError') {
+          setLocationError('Could not search locations right now.');
+          setLocationResults([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setLocationSearching(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [location, locationMenuOpen, open]);
+
   if (!open) return null;
 
   const togglePerson = (id: string) => {
     setPersonIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleSelectLocation = (item: LocationSuggestion) => {
+    skipNextSearchRef.current = true;
+    setLocation(item.label);
+    setSelectedCoords(
+      Number.isFinite(item.lat) && Number.isFinite(item.lon) && (item.lat !== 0 || item.lon !== 0)
+        ? { lat: item.lat, lon: item.lon }
+        : null
+    );
+    setLocationResults([]);
+    setLocationMenuOpen(false);
+    setLocationError(null);
+  };
+
+  const handleUseCurrentLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Location access is not supported in this browser.');
+      return;
+    }
+    setLocatingGps(true);
+    setLocationError(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lon = pos.coords.longitude;
+        setSelectedCoords({ lat, lon });
+        try {
+          const label = await reverseGeocodeLocation(lat, lon);
+          if (label) {
+            skipNextSearchRef.current = true;
+            setLocation(label);
+            setLocationMenuOpen(false);
+          } else {
+            skipNextSearchRef.current = true;
+            setLocation(`${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+            setLocationMenuOpen(false);
+          }
+        } catch {
+          skipNextSearchRef.current = true;
+          setLocation(`${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+          setLocationMenuOpen(false);
+        } finally {
+          setLocatingGps(false);
+        }
+      },
+      (geoErr) => {
+        if (geoErr?.code === 1) {
+          setLocationError(
+            'Browser blocked GPS access here. Allow Location in site settings (or tap Search above to pick a place on Google Maps).'
+          );
+        } else if (geoErr?.code === 3) {
+          setLocationError('GPS timed out. Try again outdoors or search a place above.');
+        } else {
+          setLocationError('Could not read your GPS signal right now. Search a place above instead.');
+        }
+        setLocatingGps(false);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+    );
+  };
+
+  const handleSuggestCaptions = async () => {
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      let imageDataUrl: string | undefined;
+      if (file && file.type.startsWith('image/')) {
+        try {
+          const preview = await compressImageToDataUrl(file, 512, 0.65);
+          imageDataUrl = preview.dataUrl;
+        } catch {
+          imageDataUrl = undefined;
+        }
+      }
+      const res = await fetch('/api/ai/suggest-captions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          location,
+          mood,
+          tags: tagsText,
+          capturedAt,
+          existingCaption: caption,
+          imageDataUrl,
+          mediaType: file?.type.startsWith('video/') ? 'video' : 'photo',
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('AI caption suggestions require the app server with Gemini configured.');
+      }
+      const data = (await res.json()) as { suggestions?: string[]; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not generate caption suggestions right now.');
+      }
+      const items = Array.isArray(data.suggestions)
+        ? data.suggestions.filter((s) => typeof s === 'string' && s.trim().length > 0)
+        : [];
+      if (items.length === 0) {
+        throw new Error('No suggestions returned. Please try again.');
+      }
+      setAiSuggestions(items);
+    } catch (err: any) {
+      setAiError(err?.message || 'Could not generate caption suggestions right now.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const resetForm = () => {
+    setFile(null);
+    setTitle('');
+    setCaption('');
+    setLocation('');
+    setTagsText('');
+    setLocationResults([]);
+    setLocationMenuOpen(false);
+    setLocationError(null);
+    setSelectedCoords(null);
+    setAiSuggestions([]);
+    setAiError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -121,11 +324,7 @@ export function UploadModal({
         dataUrl || undefined,
         isVideo && file && !privateMode ? file : undefined
       );
-      setFile(null);
-      setTitle('');
-      setCaption('');
-      setLocation('');
-      setTagsText('');
+      resetForm();
       onClose();
     } catch (err: any) {
       setError(err?.message || 'Failed to save memory.');
@@ -239,17 +438,109 @@ export function UploadModal({
             </div>
           )}
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Location
-            </label>
-            <input
-              type="text"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder="City or landmark"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-            />
+          <div ref={locationBoxRef} className="relative">
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="memory-location-input"
+                className="text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                Location
+              </label>
+              <button
+                type="button"
+                onClick={handleUseCurrentLocation}
+                disabled={locatingGps}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]"
+              >
+                {locatingGps ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <LocateFixed className="h-3 w-3" />
+                )}
+                <span>{locatingGps ? 'Locating…' : 'Use current'}</span>
+              </button>
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                id="memory-location-input"
+                type="text"
+                value={location}
+                autoComplete="off"
+                onFocus={() => setLocationMenuOpen(true)}
+                onChange={(e) => {
+                  setLocation(e.target.value);
+                  setSelectedCoords(null);
+                  setLocationMenuOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setLocationMenuOpen(false);
+                }}
+                placeholder="Search city or landmark…"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-8 pr-8 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+              {locationSearching ? (
+                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-slate-400" />
+              ) : location ? (
+                <button
+                  type="button"
+                  aria-label="Clear location"
+                  onClick={() => {
+                    setLocation('');
+                    setSelectedCoords(null);
+                    setLocationResults([]);
+                    setLocationError(null);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : null}
+            </div>
+
+            {locationMenuOpen && location.trim().length >= 2 && (locationSearching || locationResults.length > 0 || !locationError) && (
+              <div
+                role="listbox"
+                aria-label="Location suggestions"
+                className="absolute left-0 right-0 z-20 mt-1 max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              >
+                {locationSearching && locationResults.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                    Searching places…
+                  </div>
+                ) : locationResults.length === 0 ? (
+                  <div className="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">
+                    No matching places found. You can keep what you typed.
+                  </div>
+                ) : (
+                  locationResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      onClick={() => handleSelectLocation(item)}
+                      className="flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1E40AF] dark:text-[#60A5FA]" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                          {item.name}
+                        </div>
+                        {item.subtitle && (
+                          <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            {item.subtitle}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+
+            {locationError && (
+              <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">{locationError}</p>
+            )}
           </div>
 
           <div className={privateMode ? 'sm:col-span-2' : ''}>
@@ -265,17 +556,121 @@ export function UploadModal({
           </div>
         </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-            Caption
-          </label>
+        {(selectedCoords || location.trim().length >= 3) && (
+          <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-800">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                <MapPin className="h-3 w-3 shrink-0 text-[#1E40AF] dark:text-[#60A5FA]" />
+                <span className="truncate">{location.trim() || `${selectedCoords!.lat.toFixed(4)}, ${selectedCoords!.lon.toFixed(4)}`}</span>
+              </span>
+              <a
+                href={
+                  selectedCoords
+                    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${selectedCoords.lat},${selectedCoords.lon}`)}`
+                    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.trim())}`
+                }
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline whitespace-nowrap shrink-0 dark:text-[#60A5FA]"
+              >
+                <span>Open in Google Maps</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+            <iframe
+              title="Location map preview"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              src={
+                selectedCoords
+                  ? `https://maps.google.com/maps?q=${encodeURIComponent(`${selectedCoords.lat},${selectedCoords.lon}`)}&z=14&output=embed`
+                  : `https://maps.google.com/maps?q=${encodeURIComponent(location.trim())}&z=13&output=embed`
+              }
+              className="h-40 w-full border-0 bg-slate-100 dark:bg-slate-800"
+            />
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="memory-caption-input"
+              className="text-xs font-medium text-slate-600 dark:text-slate-400"
+            >
+              Caption
+            </label>
+            <button
+              type="button"
+              onClick={handleSuggestCaptions}
+              disabled={aiBusy}
+              className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD] dark:hover:bg-blue-500/20"
+            >
+              {aiBusy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Sparkles className="h-3 w-3" />
+              )}
+              <span>{aiBusy ? 'Generating…' : 'Suggest with AI'}</span>
+            </button>
+          </div>
           <textarea
+            id="memory-caption-input"
             rows={2}
             value={caption}
             onChange={(e) => setCaption(e.target.value)}
             placeholder="Brief story behind this moment…"
             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           />
+
+          {aiError && (
+            <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+              {aiError}
+            </p>
+          )}
+
+          {aiSuggestions.length > 0 && (
+            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-700/80 dark:bg-slate-900/60">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Tap a caption to use it
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSuggestCaptions}
+                    disabled={aiBusy}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${aiBusy ? 'animate-spin' : ''}`} />
+                    <span>More</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Hide caption suggestions"
+                    onClick={() => setAiSuggestions([])}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                {aiSuggestions.map((suggestion, idx) => (
+                  <button
+                    key={`${idx}-${suggestion.slice(0, 12)}`}
+                    type="button"
+                    onClick={() => {
+                      setCaption(suggestion);
+                      setAiSuggestions([]);
+                    }}
+                    className="block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs leading-relaxed text-slate-700 transition-colors hover:border-[#1E40AF] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-[#60A5FA] dark:hover:bg-blue-500/10"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div>

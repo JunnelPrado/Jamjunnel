@@ -45,11 +45,29 @@ function parseDataUrl(dataUrl: string): { data: string; mimeType: string } | nul
 }
 
 function extractTextFromInteraction(interaction: any): string {
+  if (typeof interaction?.output_text === 'string' && interaction.output_text.trim()) {
+    return interaction.output_text.trim();
+  }
+  const steps = interaction?.steps;
+  if (Array.isArray(steps)) {
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const step = steps[i];
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        const text = step.content
+          .filter((c: any) => c?.type === 'text' && typeof c?.text === 'string')
+          .map((c: any) => c.text)
+          .join('')
+          .trim();
+        if (text) return text;
+      }
+    }
+  }
   const outputs = interaction?.outputs;
-  if (!Array.isArray(outputs)) return '';
-  for (let i = outputs.length - 1; i >= 0; i--) {
-    if (outputs[i]?.type === 'text' && typeof outputs[i]?.text === 'string') {
-      return outputs[i].text;
+  if (Array.isArray(outputs)) {
+    for (let i = outputs.length - 1; i >= 0; i--) {
+      if (outputs[i]?.type === 'text' && typeof outputs[i]?.text === 'string') {
+        return outputs[i].text.trim();
+      }
     }
   }
   return '';
@@ -290,6 +308,100 @@ async function startServer() {
       res.json(JSON.parse(text));
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to generate insights.' });
+    }
+  });
+
+  app.post('/api/ai/suggest-captions', async (req, res) => {
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'AI caption suggestions are unavailable until GEMINI_API_KEY is configured in Settings > Secrets.',
+      });
+      return;
+    }
+    try {
+      const { title, location, mood, tags, capturedAt, existingCaption, imageDataUrl, mediaType } =
+        req.body ?? {};
+
+      const contextLines = [
+        typeof title === 'string' && title.trim() ? `Title: ${title.trim().slice(0, 140)}` : '',
+        typeof location === 'string' && location.trim() ? `Location: ${location.trim().slice(0, 140)}` : '',
+        typeof mood === 'string' && mood.trim() ? `Mood: ${mood.trim().slice(0, 60)}` : '',
+        typeof capturedAt === 'string' && capturedAt.trim() ? `Date: ${capturedAt.trim().slice(0, 40)}` : '',
+        typeof tags === 'string' && tags.trim() ? `Tags: ${tags.trim().slice(0, 200)}` : '',
+        typeof existingCaption === 'string' && existingCaption.trim()
+          ? `Draft note from user: ${existingCaption.trim().slice(0, 300)}`
+          : '',
+        mediaType === 'video' ? 'This is a video memory frame.' : '',
+      ].filter(Boolean);
+
+      const prompt = [
+        'Write 3 distinct, calm, heartfelt, and inspirational photo caption suggestions for a personal memories archive.',
+        'Keep each suggestion concise (1–2 sentences, warm and genuine, no hashtags, no emojis, no clichés).',
+        contextLines.length > 0
+          ? `Memory context:\n${contextLines.join('\n')}`
+          : 'No details were entered yet—use the image (if attached) or offer timeless, serene memory captions.',
+      ].join('\n\n');
+
+      const inputParts: any[] = [];
+      if (typeof imageDataUrl === 'string') {
+        const inlineImage = parseDataUrl(imageDataUrl);
+        if (inlineImage) {
+          inputParts.push({
+            type: 'image',
+            mime_type: inlineImage.mimeType,
+            data: inlineImage.data,
+          });
+        }
+      }
+      inputParts.push({ type: 'text', text: prompt });
+
+      const schema = {
+        type: 'object',
+        properties: {
+          suggestions: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Three distinct, warm, inspirational memory captions.',
+          },
+        },
+        required: ['suggestions'],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: MODEL,
+        store: false,
+        system_instruction:
+          'You craft serene, poetic, emotionally honest captions for personal life memories. Output clean JSON matching the schema.',
+        input: inputParts,
+        generation_config: { thinking_level: 'low' },
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema,
+        },
+      });
+
+      const text = extractTextFromInteraction(interaction);
+      if (!text) {
+        res.status(502).json({ error: 'The AI returned an empty response. Please try again.' });
+        return;
+      }
+      const parsed = JSON.parse(text) as { suggestions?: unknown };
+      const suggestions = Array.isArray(parsed.suggestions)
+        ? parsed.suggestions
+            .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+            .map((s) => s.trim().slice(0, 400))
+            .slice(0, 4)
+        : [];
+      if (suggestions.length === 0) {
+        res.status(502).json({ error: 'No caption suggestions were returned. Please try again.' });
+        return;
+      }
+      res.json({ suggestions });
+    } catch (err: any) {
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      res.status(status).json({ error: err?.message || 'Failed to generate caption suggestions.' });
     }
   });
 

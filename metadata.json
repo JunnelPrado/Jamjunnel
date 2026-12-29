@@ -1,6 +1,6 @@
 {
   "name": "Jam & Junnel — Admin Console",
   "description": "Real-time archive analytics, customizable admin widgets, media curation, facial recognition tagging, and cloud backup console for the Jam & Junnel Memories Archive.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

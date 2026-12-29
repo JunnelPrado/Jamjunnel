@@ -53177,6 +53177,26 @@ var Download = createLucideIcon("download", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ExternalLink = createLucideIcon("external-link", [
+	["path", {
+		d: "M15 3h6v6",
+		key: "1q9fwt"
+	}],
+	["path", {
+		d: "M10 14 21 3",
+		key: "gplh6r"
+	}],
+	["path", {
+		d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+		key: "a6xqqp"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var EyeOff = createLucideIcon("eye-off", [
 	["path", {
 		d: "M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49",
@@ -53548,6 +53568,54 @@ var LoaderCircle = createLucideIcon("loader-circle", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var LocateFixed = createLucideIcon("locate-fixed", [
+	["line", {
+		x1: "2",
+		x2: "5",
+		y1: "12",
+		y2: "12",
+		key: "bvdh0s"
+	}],
+	["line", {
+		x1: "19",
+		x2: "22",
+		y1: "12",
+		y2: "12",
+		key: "1tbv5k"
+	}],
+	["line", {
+		x1: "12",
+		x2: "12",
+		y1: "2",
+		y2: "5",
+		key: "11lu5j"
+	}],
+	["line", {
+		x1: "12",
+		x2: "12",
+		y1: "19",
+		y2: "22",
+		key: "x3vr5v"
+	}],
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "7",
+		key: "fim9np"
+	}],
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "3",
+		key: "1v7zrd"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Lock = createLucideIcon("lock", [["rect", {
 	width: "18",
 	height: "11",
@@ -53712,6 +53780,30 @@ var Plus = createLucideIcon("plus", [["path", {
 	d: "M12 5v14",
 	key: "s699le"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var RefreshCw = createLucideIcon("refresh-cw", [
+	["path", {
+		d: "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+		key: "v9h5vc"
+	}],
+	["path", {
+		d: "M21 3v5h-5",
+		key: "1q7to0"
+	}],
+	["path", {
+		d: "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+		key: "3uifl3"
+	}],
+	["path", {
+		d: "M8 16H3v5",
+		key: "1cv678"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -88938,6 +89030,111 @@ function LightboxModal({ memory, albums, people, onClose, onUpdate, onDelete }) 
 		})]
 	});
 }
+// src/lib/locationApi.ts
+function dedupeParts(parts) {
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const raw of parts) {
+		const clean = (raw || "").trim();
+		if (!clean) continue;
+		const key = clean.toLowerCase();
+		if (!seen.has(key)) {
+			seen.add(key);
+			out.push(clean);
+		}
+	}
+	return out;
+}
+function formatPhotonFeature(feature, idx = 0) {
+	const props = feature.properties || {};
+	const coords = feature.geometry?.coordinates;
+	const lon = Array.isArray(coords) ? Number(coords[0]) : NaN;
+	const lat = Array.isArray(coords) ? Number(coords[1]) : NaN;
+	const primary = (props.name || props.city || props.town || props.village || props.locality || props.state || props.country || "").trim();
+	if (!primary) return null;
+	const subtitle = dedupeParts([
+		props.city || props.town || props.village || props.district,
+		props.state || props.county,
+		props.country
+	]).filter((part) => part.toLowerCase() !== primary.toLowerCase()).join(", ");
+	const label = subtitle ? `${primary}, ${subtitle}` : primary;
+	return {
+		id: `${props.osm_type || "p"}_${props.osm_id ?? idx}`,
+		name: primary,
+		subtitle,
+		label,
+		lat: Number.isFinite(lat) ? lat : 0,
+		lon: Number.isFinite(lon) ? lon : 0
+	};
+}
+function formatNominatimItem(item, idx = 0) {
+	const addr = item.address || {};
+	const primary = (item.name || addr.city || addr.town || addr.village || addr.municipality || addr.state || addr.country || (item.display_name ? item.display_name.split(",")[0] : "")).trim();
+	if (!primary) return null;
+	const subtitle = dedupeParts([
+		addr.city || addr.town || addr.village || addr.municipality,
+		addr.state || addr.region || addr.county,
+		addr.country
+	]).filter((part) => part.toLowerCase() !== primary.toLowerCase()).join(", ");
+	const label = subtitle ? `${primary}, ${subtitle}` : item.display_name?.trim() || primary;
+	return {
+		id: `nom_${item.place_id ?? idx}`,
+		name: primary,
+		subtitle,
+		label,
+		lat: Number(item.lat) || 0,
+		lon: Number(item.lon) || 0
+	};
+}
+function dedupeSuggestions(items, limit = 6) {
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const item of items) {
+		const key = item.label.toLowerCase();
+		if (!seen.has(key)) {
+			seen.add(key);
+			out.push(item);
+			if (out.length >= limit) break;
+		}
+	}
+	return out;
+}
+async function searchLocations(query, signal) {
+	const trimmed = query.trim();
+	if (trimmed.length < 2) return [];
+	try {
+		const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=8&lang=en`;
+		const res = await fetch(url, { signal });
+		if (res.ok) {
+			const parsed = ((await res.json()).features || []).map((f, idx) => formatPhotonFeature(f, idx)).filter((x) => Boolean(x));
+			if (parsed.length > 0) return dedupeSuggestions(parsed, 6);
+		}
+	} catch (err) {
+		if (err?.name === "AbortError") throw err;
+	}
+	const fallbackUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&accept-language=en&limit=6&q=${encodeURIComponent(trimmed)}`;
+	const res = await fetch(fallbackUrl, { signal });
+	if (!res.ok) throw new Error("Could not search locations right now.");
+	const list = await res.json();
+	return dedupeSuggestions((Array.isArray(list) ? list : []).map((item, idx) => formatNominatimItem(item, idx)).filter((x) => Boolean(x)), 6);
+}
+async function reverseGeocodeLocation(lat, lon, signal) {
+	try {
+		const url = `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&lang=en`;
+		const res = await fetch(url, { signal });
+		if (res.ok) {
+			const first = ((await res.json()).features || []).map((f, idx) => formatPhotonFeature(f, idx)).find((x) => Boolean(x));
+			if (first) return first.subtitle || first.label;
+		}
+	} catch (err) {
+		if (err?.name === "AbortError") throw err;
+	}
+	const fallbackUrl = `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&accept-language=en&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`;
+	const res = await fetch(fallbackUrl, { signal });
+	if (!res.ok) return null;
+	const parsed = formatNominatimItem(await res.json(), 0);
+	return parsed ? parsed.label : null;
+}
 // src/components/UploadModal.tsx
 function UploadModal({ open, albums, people, privateMode = false, onClose, onCreated }) {
 	const [file, setFile] = import_react.useState(null);
@@ -88951,9 +89148,170 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const [personIds, setPersonIds] = import_react.useState(privateMode ? [] : people.slice(0, 2).map((p) => p.id));
 	const [saving, setSaving] = import_react.useState(false);
 	const [error, setError] = import_react.useState(null);
+	const [locationResults, setLocationResults] = import_react.useState([]);
+	const [locationMenuOpen, setLocationMenuOpen] = import_react.useState(false);
+	const [locationSearching, setLocationSearching] = import_react.useState(false);
+	const [locationError, setLocationError] = import_react.useState(null);
+	const [locatingGps, setLocatingGps] = import_react.useState(false);
+	const [selectedCoords, setSelectedCoords] = import_react.useState(null);
+	const skipNextSearchRef = import_react.useRef(false);
+	const locationBoxRef = import_react.useRef(null);
+	const [aiBusy, setAiBusy] = import_react.useState(false);
+	const [aiError, setAiError] = import_react.useState(null);
+	const [aiSuggestions, setAiSuggestions] = import_react.useState([]);
+	import_react.useEffect(() => {
+		if (!locationMenuOpen) return;
+		const onPointerDown = (e) => {
+			if (locationBoxRef.current && !locationBoxRef.current.contains(e.target)) setLocationMenuOpen(false);
+		};
+		document.addEventListener("mousedown", onPointerDown);
+		return () => document.removeEventListener("mousedown", onPointerDown);
+	}, [locationMenuOpen]);
+	import_react.useEffect(() => {
+		if (!open) return;
+		if (skipNextSearchRef.current) {
+			skipNextSearchRef.current = false;
+			return;
+		}
+		const q = location.trim();
+		if (q.length < 2) {
+			setLocationResults([]);
+			setLocationSearching(false);
+			setLocationError(null);
+			return;
+		}
+		if (!locationMenuOpen) return;
+		const controller = new AbortController();
+		const timer = window.setTimeout(async () => {
+			setLocationSearching(true);
+			setLocationError(null);
+			try {
+				const results = await searchLocations(q, controller.signal);
+				setLocationResults(results);
+			} catch (err) {
+				if (err?.name !== "AbortError") {
+					setLocationError("Could not search locations right now.");
+					setLocationResults([]);
+				}
+			} finally {
+				if (!controller.signal.aborted) setLocationSearching(false);
+			}
+		}, 350);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [
+		location,
+		locationMenuOpen,
+		open
+	]);
 	if (!open) return null;
 	const togglePerson = (id) => {
 		setPersonIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+	};
+	const handleSelectLocation = (item) => {
+		skipNextSearchRef.current = true;
+		setLocation(item.label);
+		setSelectedCoords(Number.isFinite(item.lat) && Number.isFinite(item.lon) && (item.lat !== 0 || item.lon !== 0) ? {
+			lat: item.lat,
+			lon: item.lon
+		} : null);
+		setLocationResults([]);
+		setLocationMenuOpen(false);
+		setLocationError(null);
+	};
+	const handleUseCurrentLocation = () => {
+		if (typeof navigator === "undefined" || !navigator.geolocation) {
+			setLocationError("Location access is not supported in this browser.");
+			return;
+		}
+		setLocatingGps(true);
+		setLocationError(null);
+		navigator.geolocation.getCurrentPosition(async (pos) => {
+			const lat = pos.coords.latitude;
+			const lon = pos.coords.longitude;
+			setSelectedCoords({
+				lat,
+				lon
+			});
+			try {
+				const label = await reverseGeocodeLocation(lat, lon);
+				if (label) {
+					skipNextSearchRef.current = true;
+					setLocation(label);
+					setLocationMenuOpen(false);
+				} else {
+					skipNextSearchRef.current = true;
+					setLocation(`${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+					setLocationMenuOpen(false);
+				}
+			} catch {
+				skipNextSearchRef.current = true;
+				setLocation(`${lat.toFixed(5)}, ${lon.toFixed(5)}`);
+				setLocationMenuOpen(false);
+			} finally {
+				setLocatingGps(false);
+			}
+		}, (geoErr) => {
+			if (geoErr?.code === 1) setLocationError("Browser blocked GPS access here. Allow Location in site settings (or tap Search above to pick a place on Google Maps).");
+			else if (geoErr?.code === 3) setLocationError("GPS timed out. Try again outdoors or search a place above.");
+			else setLocationError("Could not read your GPS signal right now. Search a place above instead.");
+			setLocatingGps(false);
+		}, {
+			enableHighAccuracy: false,
+			timeout: 1e4,
+			maximumAge: 6e4
+		});
+	};
+	const handleSuggestCaptions = async () => {
+		setAiBusy(true);
+		setAiError(null);
+		try {
+			let imageDataUrl;
+			if (file && file.type.startsWith("image/")) try {
+				imageDataUrl = (await compressImageToDataUrl(file, 512, .65)).dataUrl;
+			} catch {
+				imageDataUrl = void 0;
+			}
+			const res = await fetch("/api/ai/suggest-captions", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title,
+					location,
+					mood,
+					tags: tagsText,
+					capturedAt,
+					existingCaption: caption,
+					imageDataUrl,
+					mediaType: file?.type.startsWith("video/") ? "video" : "photo"
+				})
+			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI caption suggestions require the app server with Gemini configured.");
+			const data = await res.json();
+			if (!res.ok) throw new Error(data.error || "Could not generate caption suggestions right now.");
+			const items = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+			if (items.length === 0) throw new Error("No suggestions returned. Please try again.");
+			setAiSuggestions(items);
+		} catch (err) {
+			setAiError(err?.message || "Could not generate caption suggestions right now.");
+		} finally {
+			setAiBusy(false);
+		}
+	};
+	const resetForm = () => {
+		setFile(null);
+		setTitle("");
+		setCaption("");
+		setLocation("");
+		setTagsText("");
+		setLocationResults([]);
+		setLocationMenuOpen(false);
+		setLocationError(null);
+		setSelectedCoords(null);
+		setAiSuggestions([]);
+		setAiError(null);
 	};
 	const handleSubmit = async (e) => {
 		e.preventDefault();
@@ -89015,11 +89373,7 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 				createdAtMs: Date.now(),
 				updatedAtMs: Date.now()
 			}, dataUrl || void 0, isVideo && file && !privateMode ? file : void 0);
-			setFile(null);
-			setTitle("");
-			setCaption("");
-			setLocation("");
-			setTagsText("");
+			resetForm();
 			onClose();
 		} catch (err) {
 			setError(err?.message || "Failed to save memory.");
@@ -89122,16 +89476,92 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 								children: a.title
 							}, a.id))]
 						})] }),
-						/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-							className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
-							children: "Location"
-						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-							type: "text",
-							value: location,
-							onChange: (e) => setLocation(e.target.value),
-							placeholder: "City or landmark",
-							className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-						})] }),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							ref: locationBoxRef,
+							className: "relative",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "mb-1 flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+										htmlFor: "memory-location-input",
+										className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+										children: "Location"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: handleUseCurrentLocation,
+										disabled: locatingGps,
+										className: "inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]",
+										children: [locatingGps ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(LocateFixed, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: locatingGps ? "Locating…" : "Use current" })]
+									})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "relative",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsx(Search, { className: "pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" }),
+										/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+											id: "memory-location-input",
+											type: "text",
+											value: location,
+											autoComplete: "off",
+											onFocus: () => setLocationMenuOpen(true),
+											onChange: (e) => {
+												setLocation(e.target.value);
+												setSelectedCoords(null);
+												setLocationMenuOpen(true);
+											},
+											onKeyDown: (e) => {
+												if (e.key === "Escape") setLocationMenuOpen(false);
+											},
+											placeholder: "Search city or landmark…",
+											className: "w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-8 pr-8 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+										}),
+										locationSearching ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-slate-400" }) : location ? /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											"aria-label": "Clear location",
+											onClick: () => {
+												setLocation("");
+												setSelectedCoords(null);
+												setLocationResults([]);
+												setLocationError(null);
+											},
+											className: "absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200",
+											children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-3.5 w-3.5" })
+										}) : null
+									]
+								}),
+								locationMenuOpen && location.trim().length >= 2 && (locationSearching || locationResults.length > 0 || !locationError) && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									role: "listbox",
+									"aria-label": "Location suggestions",
+									className: "absolute left-0 right-0 z-20 mt-1 max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900",
+									children: locationSearching && locationResults.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400",
+										children: "Searching places…"
+									}) : locationResults.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400",
+										children: "No matching places found. You can keep what you typed."
+									}) : locationResults.map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										role: "option",
+										onClick: () => handleSelectLocation(item),
+										className: "flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(MapPin, { className: "mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1E40AF] dark:text-[#60A5FA]" }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "min-w-0",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "truncate text-xs font-medium text-slate-900 dark:text-slate-100",
+												children: item.name
+											}), item.subtitle && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "truncate text-[11px] text-slate-500 dark:text-slate-400",
+												children: item.subtitle
+											})]
+										})]
+									}, item.id))
+								}),
+								locationError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "mt-1 text-[11px] text-red-600 dark:text-red-400",
+									children: locationError
+								})
+							]
+						}),
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: privateMode ? "sm:col-span-2" : "",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
@@ -89146,16 +89576,98 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 						})
 					]
 				}),
-				/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-					className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
-					children: "Caption"
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
-					rows: 2,
-					value: caption,
-					onChange: (e) => setCaption(e.target.value),
-					placeholder: "Brief story behind this moment…",
-					className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-				})] }),
+				(selectedCoords || location.trim().length >= 3) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-900",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-800",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+							className: "inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(MapPin, { className: "h-3 w-3 shrink-0 text-[#1E40AF] dark:text-[#60A5FA]" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+								className: "truncate",
+								children: location.trim() || `${selectedCoords.lat.toFixed(4)}, ${selectedCoords.lon.toFixed(4)}`
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("a", {
+							href: selectedCoords ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${selectedCoords.lat},${selectedCoords.lon}`)}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location.trim())}`,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							className: "inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline whitespace-nowrap shrink-0 dark:text-[#60A5FA]",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Open in Google Maps" }), /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "h-3 w-3" })]
+						})]
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("iframe", {
+						title: "Location map preview",
+						loading: "lazy",
+						referrerPolicy: "no-referrer-when-downgrade",
+						src: selectedCoords ? `https://maps.google.com/maps?q=${encodeURIComponent(`${selectedCoords.lat},${selectedCoords.lon}`)}&z=14&output=embed` : `https://maps.google.com/maps?q=${encodeURIComponent(location.trim())}&z=13&output=embed`,
+						className: "h-40 w-full border-0 bg-slate-100 dark:bg-slate-800"
+					})]
+				}),
+				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "space-y-2",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between gap-2",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+								htmlFor: "memory-caption-input",
+								className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+								children: "Caption"
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: handleSuggestCaptions,
+								disabled: aiBusy,
+								className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD] dark:hover:bg-blue-500/20",
+								children: [aiBusy ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: aiBusy ? "Generating…" : "Suggest with AI" })]
+							})]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
+							id: "memory-caption-input",
+							rows: 2,
+							value: caption,
+							onChange: (e) => setCaption(e.target.value),
+							placeholder: "Brief story behind this moment…",
+							className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+						}),
+						aiError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+							className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+							children: aiError
+						}),
+						aiSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-700/80 dark:bg-slate-900/60",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "flex items-center justify-between gap-2 px-1",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+									className: "text-[11px] font-medium text-slate-500 dark:text-slate-400",
+									children: "Tap a caption to use it"
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-center gap-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: handleSuggestCaptions,
+										disabled: aiBusy,
+										className: "inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `h-3 w-3 ${aiBusy ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "More" })]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+										type: "button",
+										"aria-label": "Hide caption suggestions",
+										onClick: () => setAiSuggestions([]),
+										className: "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200",
+										children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-3.5 w-3.5" })
+									})]
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "space-y-1.5",
+								children: aiSuggestions.map((suggestion, idx) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: () => {
+										setCaption(suggestion);
+										setAiSuggestions([]);
+									},
+									className: "block w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs leading-relaxed text-slate-700 transition-colors hover:border-[#1E40AF] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-[#60A5FA] dark:hover:bg-blue-500/10",
+									children: suggestion
+								}, `${idx}-${suggestion.slice(0, 12)}`))
+							})]
+						})
+					]
+				}),
 				/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
 					className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
 					children: "Tags (comma separated)"
