@@ -270,6 +270,14 @@ export default function App() {
     }
   }, [isDark]);
 
+  // Show "Admin Console" in the browser tab title only when an authorized admin opens it
+  useEffect(() => {
+    document.title =
+      appMode === 'admin' && isAuthorizedAdmin
+        ? 'Jam & Junnel — Admin Console'
+        : 'Jam & Junnel — Memories Archive';
+  }, [appMode, isAuthorizedAdmin]);
+
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.holidayConfig, JSON.stringify(holidayConfig));

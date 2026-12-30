@@ -93290,6 +93290,9 @@ function App() {
 		} catch {}
 	}, [isDark]);
 	import_react.useEffect(() => {
+		document.title = appMode === "admin" && isAuthorizedAdmin ? "Jam & Junnel — Admin Console" : "Jam & Junnel — Memories Archive";
+	}, [appMode, isAuthorizedAdmin]);
+	import_react.useEffect(() => {
 		try {
 			localStorage.setItem(STORAGE_KEYS.holidayConfig, JSON.stringify(holidayConfig));
 		} catch {}
