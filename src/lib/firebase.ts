@@ -284,10 +284,15 @@ export async function removeAuthorizedAdmin(email: string): Promise<void> {
   }
 }
 
+export interface ArchiveSnapshotMeta {
+  fromCache: boolean;
+  hasPendingWrites: boolean;
+}
+
 export function subscribePublicArchive(handlers: {
-  onMemories: (items: Memory[]) => void;
-  onAlbums: (items: Album[]) => void;
-  onPeople: (items: Person[]) => void;
+  onMemories: (items: Memory[], meta: ArchiveSnapshotMeta) => void;
+  onAlbums: (items: Album[], meta: ArchiveSnapshotMeta) => void;
+  onPeople: (items: Person[], meta: ArchiveSnapshotMeta) => void;
   onStatus: (status: 'live' | 'local') => void;
 }): Unsubscribe {
   const fb = ensureFirebase();
@@ -296,11 +301,13 @@ export function subscribePublicArchive(handlers: {
     return () => {};
   }
 
-  let receivedAny = false;
-  const markLive = () => {
-    if (!receivedAny) {
-      receivedAny = true;
+  let receivedServer = false;
+  const markFromMeta = (meta: ArchiveSnapshotMeta) => {
+    if (!meta.fromCache) {
+      receivedServer = true;
       handlers.onStatus('live');
+    } else if (!receivedServer) {
+      handlers.onStatus('local');
     }
   };
 
@@ -309,16 +316,20 @@ export function subscribePublicArchive(handlers: {
     onSnapshot(
       query(collection(fb.db, 'publicMemories'), where('createdAtMs', '>=', 0), limit(200)),
       (snap) => {
+        const meta: ArchiveSnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
         const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Memory));
-        handlers.onMemories(items);
-        markLive();
+        handlers.onMemories(items, meta);
+        markFromMeta(meta);
       },
       (error) => {
-        handlers.onStatus('local');
+        if (!receivedServer) handlers.onStatus('local');
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicMemories');
         } catch {
-          // Graceful fallback to local seed data
+          // Graceful fallback to local cached archive
         }
       }
     )
@@ -327,18 +338,22 @@ export function subscribePublicArchive(handlers: {
     onSnapshot(
       query(collection(fb.db, 'publicAlbums'), where('createdAtMs', '>=', 0), limit(100)),
       (snap) => {
-        if (!snap.empty) {
-          const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Album));
-          handlers.onAlbums(items);
+        const meta: ArchiveSnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
+        const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Album));
+        if (items.length > 0 || !meta.fromCache) {
+          handlers.onAlbums(items, meta);
         }
-        markLive();
+        markFromMeta(meta);
       },
       (error) => {
-        handlers.onStatus('local');
+        if (!receivedServer) handlers.onStatus('local');
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicAlbums');
         } catch {
-          // Graceful fallback to local seed data
+          // Graceful fallback to local cached archive
         }
       }
     )
@@ -347,18 +362,22 @@ export function subscribePublicArchive(handlers: {
     onSnapshot(
       query(collection(fb.db, 'publicPeople'), where('createdAtMs', '>=', 0), limit(100)),
       (snap) => {
+        const meta: ArchiveSnapshotMeta = {
+          fromCache: snap.metadata.fromCache,
+          hasPendingWrites: snap.metadata.hasPendingWrites,
+        };
         if (!snap.empty) {
           const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Person));
-          handlers.onPeople(items);
+          handlers.onPeople(items, meta);
         }
-        markLive();
+        markFromMeta(meta);
       },
       (error) => {
-        handlers.onStatus('local');
+        if (!receivedServer) handlers.onStatus('local');
         try {
           handleFirestoreError(error, OperationType.LIST, 'publicPeople');
         } catch {
-          // Graceful fallback to local seed data
+          // Graceful fallback to local cached archive
         }
       }
     )
@@ -965,6 +984,28 @@ export async function deleteAdminMemory(
       URL.revokeObjectURL(cachedUrl);
       publicVideoUrlCache.delete(memoryId);
     }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function publishAdminAlbum(album: Album): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error('Firestore is unavailable.');
+  const path = `publicAlbums/${album.id}`;
+  try {
+    await setDoc(doc(fb.db, 'publicAlbums', album.id), sanitizeAlbumForFirestore(album));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteAdminAlbum(albumId: string): Promise<void> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error('Firestore is unavailable.');
+  const path = `publicAlbums/${albumId}`;
+  try {
+    await deleteDoc(doc(fb.db, 'publicAlbums', albumId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

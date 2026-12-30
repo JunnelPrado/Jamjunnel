@@ -73,6 +73,7 @@ interface PublicArchiveViewProps {
   albums: Album[];
   people: Person[];
   isDark: boolean;
+  isLoadingArchive?: boolean;
   isAuthorizedAdmin: boolean;
   userEmail: string | null;
   userDisplayName?: string;
@@ -96,6 +97,7 @@ export function PublicArchiveView({
   albums,
   people,
   isDark,
+  isLoadingArchive = false,
   isAuthorizedAdmin,
   userEmail,
   userDisplayName = '',
@@ -513,6 +515,16 @@ export function PublicArchiveView({
                       </p>
                     </div>
                   </button>
+                ) : isLoadingArchive ? (
+                  <div className="flex h-[260px] sm:h-[340px] lg:h-full lg:min-h-[360px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/80 px-6 text-center dark:border-slate-700 dark:bg-[#111827]/70">
+                    <div className="h-7 w-7 mb-3 rounded-full border-2 border-slate-300 border-t-[#1E40AF] dark:border-slate-600 dark:border-t-[#60A5FA] animate-spin" />
+                    <h2 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl font-semibold text-slate-900 dark:text-slate-100">
+                      Loading posted memories…
+                    </h2>
+                    <p className="mt-2 max-w-sm text-sm leading-relaxed text-slate-500 dark:text-slate-400">
+                      Restoring the latest saved photos and videos from the archive.
+                    </p>
+                  </div>
                 ) : (
                   <div className="flex h-[260px] sm:h-[340px] lg:h-full lg:min-h-[360px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white/80 px-6 text-center dark:border-slate-700 dark:bg-[#111827]/70">
                     <Lock className="h-7 w-7 text-slate-400 mb-3" />
@@ -680,7 +692,9 @@ export function PublicArchiveView({
 
               {filtered.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-[#111827] dark:text-slate-400">
-                  {totalCount === 0
+                  {isLoadingArchive
+                    ? 'Loading posted memories from the archive…'
+                    : totalCount === 0
                     ? isNonAdminSignedIn
                       ? 'No memories in your Gallery yet. Post a photo to add it privately to your Gallery.'
                       : 'No memories posted yet. Only authorized admins can post photos and videos to the main page.'

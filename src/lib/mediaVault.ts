@@ -172,3 +172,25 @@ export function extractVideoPoster(
     video.src = url;
   });
 }
+
+const ARCHIVE_STATE_KEY_PREFIX = '__archive_state_v1__:';
+
+export async function saveArchiveSnapshot(key: string, payload: unknown): Promise<void> {
+  try {
+    const serialized = JSON.stringify(payload);
+    await saveThumbnail(`${ARCHIVE_STATE_KEY_PREFIX}${key}`, serialized);
+  } catch {
+    // ignore IndexedDB backup failure
+  }
+}
+
+export async function loadArchiveSnapshot<T>(key: string): Promise<T | null> {
+  try {
+    const raw = await loadThumbnail(`${ARCHIVE_STATE_KEY_PREFIX}${key}`);
+    if (!raw || typeof raw !== 'string') return null;
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+

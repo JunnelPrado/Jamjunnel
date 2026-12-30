@@ -7,12 +7,15 @@ import {
   formatDisplayNameFromEmail,
   memoriesToCsv,
   mergeGalleryMemories,
+  mergeSyncedAlbums,
+  mergeSyncedMemories,
   normalizeMemoryPeopleLinks,
   normalizePeopleArchive,
   normalizeTags,
   parseArchiveImport,
   reorderWidgets,
   resolveAssetKey,
+  resolveHydratedMemories,
   scopeAlbumsForViewer,
   scopeGalleryMemories,
   stripLegacySeedMemories,
@@ -400,5 +403,60 @@ describe('utilities and import/export', () => {
     assert.equal(scopeAlbumsForViewer(SEED_ALBUMS, [nonAdminPost], false).length, SEED_ALBUMS.length);
     assert.equal(scopeAlbumsForViewer(SEED_ALBUMS, [nonAdminPost], true).length, 0);
   });
+
+  it('keeps posted memories when an empty snapshot comes from local cache during site updates', () => {
+    const adminPost: Memory = {
+      ...TEST_MEMORIES[5],
+      id: 'mem_live_1',
+      title: 'Posted Anniversary Photo',
+      cloudSynced: true,
+    };
+    const mergedFromEmptyCache = mergeSyncedMemories([adminPost], [], { fromCache: true });
+    assert.equal(mergedFromEmptyCache.length, 1);
+    assert.equal(mergedFromEmptyCache[0].id, 'mem_live_1');
+
+    // Empty authoritative server snapshot still keeps unsynced local uploads
+    const pendingUpload: Memory = {
+      ...TEST_MEMORIES[5],
+      id: 'mem_pending_2',
+      title: 'Pending Offline Photo',
+      cloudSynced: false,
+    };
+    const mergedFromServer = mergeSyncedMemories([adminPost, pendingUpload], [], {
+      fromCache: false,
+    });
+    assert.equal(mergedFromServer.length, 1);
+    assert.equal(mergedFromServer[0].id, 'mem_pending_2');
+  });
+
+  it('recovers posted memories from backup storage and respects deleted tombstones', () => {
+    const kept: Memory = {
+      ...TEST_MEMORIES[5],
+      id: 'mem_kept_1',
+      title: 'Saved Photo',
+      cloudSynced: true,
+      hasCloudThumb: true,
+      updatedAtMs: 200,
+    };
+    const deleted: Memory = {
+      ...TEST_MEMORIES[5],
+      id: 'mem_deleted_1',
+      title: 'Removed Photo',
+      cloudSynced: true,
+    };
+    const hydrated = resolveHydratedMemories([], [kept, deleted], ['mem_deleted_1']);
+    assert.equal(hydrated.length, 1);
+    assert.equal(hydrated[0].id, 'mem_kept_1');
+    assert.equal(hydrated[0].hasCloudThumb, true);
+
+    const albumsMerged = mergeSyncedAlbums(
+      [{ ...SEED_ALBUMS[0], id: 'album_custom', title: 'Custom Trip', updatedAtMs: 20 }],
+      [],
+      { fromCache: true }
+    );
+    assert.equal(albumsMerged.length, 1);
+    assert.equal(albumsMerged[0].id, 'album_custom');
+  });
 });
+
 

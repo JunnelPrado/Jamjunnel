@@ -713,3 +713,132 @@ export function formatDisplayNameFromEmail(
     .join(' ')
     .slice(0, 120);
 }
+
+export interface SyncMergeOptions {
+  fromCache?: boolean;
+  deletedIds?: Iterable<string>;
+}
+
+function sortMemoriesNewestFirst(items: Memory[]): Memory[] {
+  return [...items].sort(
+    (a, b) =>
+      (b.capturedAt || '').localeCompare(a.capturedAt || '') ||
+      (b.createdAtMs || 0) - (a.createdAtMs || 0)
+  );
+}
+
+function mergeMemoryRecord(local: Memory, remote: Memory): Memory {
+  const localUpdated = Number.isFinite(local.updatedAtMs) ? local.updatedAtMs : 0;
+  const remoteUpdated = Number.isFinite(remote.updatedAtMs) ? remote.updatedAtMs : 0;
+  const preferLocal = !remote.cloudSynced || localUpdated > remoteUpdated;
+  const base = preferLocal ? local : remote;
+  const fallback = preferLocal ? remote : local;
+  const assetKey =
+    base.assetKey && base.assetKey.trim() ? base.assetKey : fallback.assetKey;
+  return {
+    ...fallback,
+    ...base,
+    assetKey: assetKey || `cloud:${base.id}`,
+    hasCloudThumb: Boolean(local.hasCloudThumb || remote.hasCloudThumb),
+    hasCloudVideoChunks: Boolean(local.hasCloudVideoChunks || remote.hasCloudVideoChunks),
+    cloudVideoChunkCount: Math.max(
+      Number(local.cloudVideoChunkCount || 0),
+      Number(remote.cloudVideoChunkCount || 0)
+    ),
+    cloudSynced: Boolean(remote.cloudSynced || local.cloudSynced),
+  };
+}
+
+/**
+ * Safely merges incoming cloud memories with locally stored memories across site updates:
+ * - Never wipes existing posted memories when an empty snapshot comes from local cache.
+ * - Preserves locally pending (cloudSynced === false) memories until synced to cloud.
+ * - Respects explicit tombstones (deletedIds) so deleted memories do not resurrect.
+ */
+export function mergeSyncedMemories(
+  localMemories: Memory[],
+  remoteMemories: Memory[],
+  options: SyncMergeOptions = {}
+): Memory[] {
+  const deleted = new Set(options.deletedIds || []);
+  const cleanLocal = stripLegacySeedMemories(
+    normalizeMemoryPeopleLinks(localMemories)
+  ).filter((m) => !deleted.has(m.id));
+  const cleanRemote = stripLegacySeedMemories(
+    normalizeMemoryPeopleLinks(remoteMemories)
+  ).filter((m) => !deleted.has(m.id));
+
+  if (cleanRemote.length === 0 && options.fromCache && cleanLocal.length > 0) {
+    return sortMemoriesNewestFirst(cleanLocal);
+  }
+
+  const byId = new Map<string, Memory>();
+  for (const r of cleanRemote) {
+    byId.set(r.id, r);
+  }
+  for (const l of cleanLocal) {
+    const existing = byId.get(l.id);
+    if (existing) {
+      byId.set(l.id, mergeMemoryRecord(l, existing));
+    } else if (!l.cloudSynced) {
+      // Keep unsynced local uploads safe across refreshes and remote snapshots
+      byId.set(l.id, l);
+    }
+  }
+
+  return sortMemoriesNewestFirst(Array.from(byId.values()));
+}
+
+/**
+ * Safely hydrates cached memories from primary + backup stores without losing records
+ * when a browser or site update clears or resets one storage key.
+ */
+export function resolveHydratedMemories(
+  primary: Memory[],
+  backup: Memory[],
+  deletedIds: Iterable<string> = []
+): Memory[] {
+  const deleted = new Set(deletedIds);
+  const byId = new Map<string, Memory>();
+  for (const source of [backup, primary]) {
+    const clean = stripLegacySeedMemories(normalizeMemoryPeopleLinks(source));
+    for (const m of clean) {
+      if (deleted.has(m.id)) continue;
+      const existing = byId.get(m.id);
+      byId.set(m.id, existing ? mergeMemoryRecord(existing, m) : m);
+    }
+  }
+  return sortMemoriesNewestFirst(Array.from(byId.values()));
+}
+
+/**
+ * Safely merges albums across cloud updates without wiping local albums on empty cache snapshots.
+ */
+export function mergeSyncedAlbums(
+  localAlbums: Album[],
+  remoteAlbums: Album[],
+  options: SyncMergeOptions = {}
+): Album[] {
+  const deleted = new Set(options.deletedIds || []);
+  const cleanLocal = localAlbums.filter((a) => a && typeof a.id === 'string' && !deleted.has(a.id));
+  const cleanRemote = remoteAlbums.filter((a) => a && typeof a.id === 'string' && !deleted.has(a.id));
+
+  if (cleanRemote.length === 0 && cleanLocal.length > 0) {
+    return cleanLocal;
+  }
+
+  const byId = new Map<string, Album>();
+  for (const r of cleanRemote) {
+    byId.set(r.id, r);
+  }
+  for (const l of cleanLocal) {
+    const existing = byId.get(l.id);
+    if (!existing) {
+      byId.set(l.id, l);
+    } else if ((l.updatedAtMs || 0) > (existing.updatedAtMs || 0)) {
+      byId.set(l.id, l);
+    }
+  }
+  return Array.from(byId.values());
+}
+

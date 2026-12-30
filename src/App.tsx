@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   DEFAULT_WIDGETS,
@@ -30,14 +30,16 @@ import {
   formatDisplayNameFromEmail,
   makeId,
   memoriesToCsv,
+  mergeSyncedAlbums,
+  mergeSyncedMemories,
   normalizeMemoryPeopleLinks,
   normalizePeopleArchive,
   normalizeTag,
   parseArchiveImport,
   reorderWidgets,
   resolveAssetKey,
+  resolveHydratedMemories,
   scopeGalleryMemories,
-  stripLegacySeedMemories,
   toggleWidgetSize,
   toggleWidgetVisibility,
 } from './utils/archive';
@@ -49,12 +51,14 @@ import {
 import {
   addAuthorizedAdmin,
   checkIsAuthorizedAdmin,
+  deleteAdminAlbum,
   deleteAdminMemory,
   deleteAdminPerson,
   deleteUserPrivateMemory,
   loadUserProfileAvatar,
   PRIMARY_OWNER_EMAIL,
   MAX_CLOUD_VIDEO_BYTES,
+  publishAdminAlbum,
   publishAdminMemory,
   publishAdminPerson,
   publishAdminVideoChunks,
@@ -77,7 +81,13 @@ import {
   USER_PROFILE_AVATAR_DOC_ID,
   USER_PROFILE_DOC_ID,
 } from './lib/firebase';
-import { deleteLocalMedia, loadThumbnail, saveThumbnail } from './lib/mediaVault';
+import {
+  deleteLocalMedia,
+  loadArchiveSnapshot,
+  loadThumbnail,
+  saveArchiveSnapshot,
+  saveThumbnail,
+} from './lib/mediaVault';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
@@ -98,13 +108,17 @@ import { HolidayAdminView } from './components/HolidayAdminView';
 
 const STORAGE_KEYS = {
   memories: 'jam_junnel_memories_v1',
+  memoriesBackup: 'jam_junnel_memories_backup_v1',
   albums: 'jam_junnel_albums_v1',
+  albumsBackup: 'jam_junnel_albums_backup_v1',
   people: 'jam_junnel_people_v1',
   backupLogs: 'jam_junnel_backup_logs_v1',
   widgets: 'jam_junnel_widgets_v1',
   audit: 'jam_junnel_audit_v1',
   theme: 'jam_junnel_theme_v1',
   holidayConfig: 'jam_junnel_holiday_config_v1',
+  deletedMemoryIds: 'jam_junnel_deleted_memory_ids_v1',
+  deletedAlbumIds: 'jam_junnel_deleted_album_ids_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -141,15 +155,37 @@ const DEFAULT_FILTERS: FilterState = {
 };
 
 export default function App() {
-  const [memories, setMemories] = useState<Memory[]>(() =>
-    stripLegacySeedMemories(normalizeMemoryPeopleLinks(readStorage(STORAGE_KEYS.memories, SEED_MEMORIES)))
+  const deletedMemoryIdsRef = useRef<Set<string>>(
+    new Set(readStorage<string[]>(STORAGE_KEYS.deletedMemoryIds, []))
   );
-  const [albums, setAlbums] = useState<Album[]>(() =>
-    readStorage(STORAGE_KEYS.albums, SEED_ALBUMS)
+  const deletedAlbumIdsRef = useRef<Set<string>>(
+    new Set(readStorage<string[]>(STORAGE_KEYS.deletedAlbumIds, []))
   );
+  const allowEmptyWriteRef = useRef(false);
+  const autoSyncRunningRef = useRef(false);
+
+  const [memories, setMemories] = useState<Memory[]>(() => {
+    const primary = readStorage<Memory[]>(STORAGE_KEYS.memories, SEED_MEMORIES);
+    const backup = readStorage<Memory[]>(STORAGE_KEYS.memoriesBackup, []);
+    return resolveHydratedMemories(
+      Array.isArray(primary) ? primary : [],
+      Array.isArray(backup) ? backup : [],
+      readStorage<string[]>(STORAGE_KEYS.deletedMemoryIds, [])
+    );
+  });
+  const [albums, setAlbums] = useState<Album[]>(() => {
+    const primary = readStorage<Album[]>(STORAGE_KEYS.albums, SEED_ALBUMS);
+    const backup = readStorage<Album[]>(STORAGE_KEYS.albumsBackup, []);
+    return mergeSyncedAlbums(
+      Array.isArray(backup) && backup.length > 0 ? backup : SEED_ALBUMS,
+      Array.isArray(primary) ? primary : [],
+      { deletedIds: readStorage<string[]>(STORAGE_KEYS.deletedAlbumIds, []) }
+    );
+  });
   const [people, setPeople] = useState<Person[]>(() =>
     normalizePeopleArchive(readStorage(STORAGE_KEYS.people, SEED_PEOPLE))
   );
+  const [hasResolvedServerArchive, setHasResolvedServerArchive] = useState(false);
   const [backupLogs, setBackupLogs] = useState<BackupLog[]>(() =>
     readStorage(STORAGE_KEYS.backupLogs, [])
   );
@@ -251,22 +287,65 @@ export default function App() {
     return () => window.clearInterval(id);
   }, []);
 
-  // Persist archive & dashboard preferences locally
+  // Persist archive & dashboard preferences safely (never wipe cached memories with [] on transient empty state)
   useEffect(() => {
+    if (memories.length === 0 && !allowEmptyWriteRef.current) {
+      return;
+    }
+    allowEmptyWriteRef.current = false;
     try {
-      localStorage.setItem(STORAGE_KEYS.memories, JSON.stringify(memories));
+      const serialized = JSON.stringify(memories);
+      localStorage.setItem(STORAGE_KEYS.memories, serialized);
+      if (memories.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.memoriesBackup, serialized);
+      } else {
+        localStorage.setItem(STORAGE_KEYS.memoriesBackup, '[]');
+      }
     } catch {}
+    void saveArchiveSnapshot('memories', memories);
   }, [memories]);
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.albums, JSON.stringify(albums));
+      const serialized = JSON.stringify(albums);
+      localStorage.setItem(STORAGE_KEYS.albums, serialized);
+      if (albums.length > 0) {
+        localStorage.setItem(STORAGE_KEYS.albumsBackup, serialized);
+      }
     } catch {}
+    if (albums.length > 0) {
+      void saveArchiveSnapshot('albums', albums);
+    }
   }, [albums]);
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.people, JSON.stringify(people));
     } catch {}
   }, [people]);
+
+  // Recover posted memories/albums from IndexedDB snapshot if localStorage was reset during a site update
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [idbMemories, idbAlbums] = await Promise.all([
+        loadArchiveSnapshot<Memory[]>('memories'),
+        loadArchiveSnapshot<Album[]>('albums'),
+      ]);
+      if (!active) return;
+      if (Array.isArray(idbMemories) && idbMemories.length > 0) {
+        setMemories((prev) =>
+          resolveHydratedMemories(prev, idbMemories, deletedMemoryIdsRef.current)
+        );
+      }
+      if (Array.isArray(idbAlbums) && idbAlbums.length > 0) {
+        setAlbums((prev) =>
+          mergeSyncedAlbums(prev, idbAlbums, { deletedIds: deletedAlbumIdsRef.current })
+        );
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.backupLogs, JSON.stringify(backupLogs));
@@ -309,24 +388,36 @@ export default function App() {
       }
     });
 
+    const resolveTimeout = window.setTimeout(() => {
+      setHasResolvedServerArchive(true);
+    }, 6000);
+
     const unsubArchive = subscribePublicArchive({
-      onMemories: (items) => {
-        setMemories(
-          stripLegacySeedMemories(
-            normalizeMemoryPeopleLinks(
-              items.map((m) => ({
-                ...m,
-                assetKey: resolveAssetKey(m.assetKey, m.id) || m.assetKey,
-                reelFrames: Array.isArray(m.reelFrames)
-                  ? m.reelFrames.map((f) => resolveAssetKey(f) || f)
-                  : m.reelFrames,
-              }))
-            )
-          )
+      onMemories: (items, meta) => {
+        const normalized = items.map((m) => ({
+          ...m,
+          assetKey: resolveAssetKey(m.assetKey, m.id) || m.assetKey,
+          reelFrames: Array.isArray(m.reelFrames)
+            ? m.reelFrames.map((f) => resolveAssetKey(f) || f)
+            : m.reelFrames,
+        }));
+        setMemories((prev) =>
+          mergeSyncedMemories(prev, normalized, {
+            fromCache: meta.fromCache,
+            deletedIds: deletedMemoryIdsRef.current,
+          })
         );
+        if (!meta.fromCache || normalized.length > 0) {
+          setHasResolvedServerArchive(true);
+        }
       },
-      onAlbums: (items) => {
-        if (items.length > 0) setAlbums(items);
+      onAlbums: (items, meta) => {
+        setAlbums((prev) =>
+          mergeSyncedAlbums(prev, items, {
+            fromCache: meta.fromCache,
+            deletedIds: deletedAlbumIdsRef.current,
+          })
+        );
       },
       onPeople: (items) => {
         if (items.length > 0) {
@@ -351,6 +442,7 @@ export default function App() {
     });
 
     return () => {
+      window.clearTimeout(resolveTimeout);
       unsubAuth();
       unsubArchive();
       unsubHoliday();
@@ -368,6 +460,37 @@ export default function App() {
       unsubAdmins();
     };
   }, [authUser, isAuthorizedAdmin]);
+
+  // Automatically sync any locally pending (unsynced) admin memories back to Firestore when online
+  useEffect(() => {
+    if (!authUser || !isAuthorizedAdmin || syncStatus !== 'live' || autoSyncRunningRef.current) {
+      return;
+    }
+    const pending = memories.filter(
+      (m) => !m.cloudSynced && !deletedMemoryIdsRef.current.has(m.id)
+    );
+    if (pending.length === 0) return;
+    autoSyncRunningRef.current = true;
+    void (async () => {
+      const syncedIds: string[] = [];
+      for (const m of pending) {
+        try {
+          const localThumb = await loadThumbnail(m.id);
+          await publishAdminMemory({ ...m, cloudSynced: true }, localThumb || undefined);
+          syncedIds.push(m.id);
+        } catch {
+          // Leave pending for retry on next reconnect/visit
+        }
+      }
+      if (syncedIds.length > 0) {
+        const syncedSet = new Set(syncedIds);
+        setMemories((prev) =>
+          prev.map((m) => (syncedSet.has(m.id) ? { ...m, cloudSynced: true } : m))
+        );
+      }
+      autoSyncRunningRef.current = false;
+    })();
+  }, [authUser, isAuthorizedAdmin, syncStatus, memories]);
 
   // Strictly isolated private memories & personal profile listeners for signed-in non-admin accounts
   useEffect(() => {
@@ -477,6 +600,21 @@ export default function App() {
     let chunkCount = 0;
     let hasCloudVideoChunks = false;
 
+    // Persist a durable local thumbnail copy immediately so updates/offline retries never lose it
+    if (thumbDataUrl) {
+      void saveThumbnail(mem.id, thumbDataUrl).catch(() => {});
+    }
+
+    if (deletedMemoryIdsRef.current.has(mem.id)) {
+      deletedMemoryIdsRef.current.delete(mem.id);
+      try {
+        localStorage.setItem(
+          STORAGE_KEYS.deletedMemoryIds,
+          JSON.stringify(Array.from(deletedMemoryIdsRef.current).slice(-500))
+        );
+      } catch {}
+    }
+
     if (isAuthorizedAdmin && videoFile && videoFile.size <= MAX_CLOUD_VIDEO_BYTES) {
       try {
         chunkCount = await publishAdminVideoChunks(mem.id, videoFile, mem.mimeType);
@@ -486,22 +624,25 @@ export default function App() {
       }
     }
 
-    const published: Memory = {
+    const pendingRecord: Memory = {
       ...mem,
       assetKey: `cloud:${mem.id}`,
       hasCloudThumb: Boolean(thumbDataUrl),
       hasCloudVideoChunks,
       cloudVideoChunkCount: chunkCount,
-      cloudSynced: isAuthorizedAdmin,
+      cloudSynced: false,
     };
-    setMemories((prev) => [published, ...prev]);
+    setMemories((prev) => [pendingRecord, ...prev.filter((m) => m.id !== pendingRecord.id)]);
     recordAudit('Added memory', mem.title, 'memory');
     if (isAuthorizedAdmin) {
       try {
-        await publishAdminMemory(published, thumbDataUrl);
+        await publishAdminMemory({ ...pendingRecord, cloudSynced: true }, thumbDataUrl);
+        setMemories((prev) =>
+          prev.map((m) => (m.id === pendingRecord.id ? { ...m, cloudSynced: true } : m))
+        );
         showToast(`Published "${mem.title}" to the main page.`);
       } catch {
-        showToast(`Saved "${mem.title}" locally. Sync from Backup & Access when online.`);
+        showToast(`Saved "${mem.title}" safely on this device. It will auto-sync when online.`);
       }
     } else {
       showToast(`Added "${mem.title}" to archive.`);
@@ -577,37 +718,68 @@ export default function App() {
     }
   };
 
+  const persistDeletedMemoryIds = (ids: string[]) => {
+    for (const id of ids) {
+      deletedMemoryIdsRef.current.add(id);
+    }
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.deletedMemoryIds,
+        JSON.stringify(Array.from(deletedMemoryIdsRef.current).slice(-500))
+      );
+    } catch {}
+  };
+
   const handleUpdateMemory = (id: string, patch: Partial<Memory>) => {
-    let nextMem: Memory | null = null;
-    setMemories((prev) =>
-      prev.map((m) => {
-        if (m.id !== id) return m;
-        nextMem = { ...m, ...patch, updatedAtMs: Date.now() };
-        return nextMem;
-      })
-    );
-    if (isAuthorizedAdmin && nextMem) {
-      void publishAdminMemory(nextMem).catch(() => {});
+    const existing = memories.find((m) => m.id === id);
+    if (!existing) return;
+    const nextMem: Memory = {
+      ...existing,
+      ...patch,
+      updatedAtMs: Date.now(),
+      cloudSynced: isAuthorizedAdmin ? existing.cloudSynced : false,
+    };
+    setMemories((prev) => prev.map((m) => (m.id === id ? nextMem : m)));
+    if (isAuthorizedAdmin) {
+      void publishAdminMemory({ ...nextMem, cloudSynced: true })
+        .then(() => {
+          setMemories((prev) =>
+            prev.map((m) => (m.id === id ? { ...m, cloudSynced: true } : m))
+          );
+        })
+        .catch(() => {
+          setMemories((prev) =>
+            prev.map((m) => (m.id === id ? { ...m, cloudSynced: false } : m))
+          );
+        });
     }
     recordAudit('Updated memory', patch.title || id, 'memory');
   };
 
   const handleToggleFavorite = (id: string) => {
-    let nextMem: Memory | null = null;
-    setMemories((prev) =>
-      prev.map((m) => {
-        if (m.id !== id) return m;
-        nextMem = { ...m, isFavorite: !m.isFavorite, updatedAtMs: Date.now() };
-        return nextMem;
-      })
-    );
-    if (isAuthorizedAdmin && nextMem) {
-      void publishAdminMemory(nextMem).catch(() => {});
+    const existing = memories.find((m) => m.id === id);
+    if (!existing) return;
+    const nextMem: Memory = {
+      ...existing,
+      isFavorite: !existing.isFavorite,
+      updatedAtMs: Date.now(),
+    };
+    setMemories((prev) => prev.map((m) => (m.id === id ? nextMem : m)));
+    if (isAuthorizedAdmin) {
+      void publishAdminMemory({ ...nextMem, cloudSynced: true }).catch(() => {
+        setMemories((prev) =>
+          prev.map((m) => (m.id === id ? { ...m, cloudSynced: false } : m))
+        );
+      });
     }
   };
 
   const handleDeleteMemory = (id: string) => {
     const target = memories.find((m) => m.id === id);
+    persistDeletedMemoryIds([id]);
+    if (memories.length <= 1) {
+      allowEmptyWriteRef.current = true;
+    }
     setMemories((prev) => prev.filter((m) => m.id !== id));
     void deleteLocalMedia(id);
     if (isAuthorizedAdmin) {
@@ -621,15 +793,33 @@ export default function App() {
 
   const handleBulkFavorite = (ids: string[], favorite: boolean) => {
     const set = new Set(ids);
-    setMemories((prev) => prev.map((m) => (set.has(m.id) ? { ...m, isFavorite: favorite } : m)));
+    const now = Date.now();
+    const updatedItems = memories
+      .filter((m) => set.has(m.id))
+      .map((m) => ({ ...m, isFavorite: favorite, updatedAtMs: now }));
+    setMemories((prev) =>
+      prev.map((m) => (set.has(m.id) ? { ...m, isFavorite: favorite, updatedAtMs: now } : m))
+    );
+    if (isAuthorizedAdmin && updatedItems.length > 0) {
+      void pushPublicArchive(updatedItems, [], []).catch(() => {});
+    }
     recordAudit('Bulk updated favorites', `${ids.length} memories`, 'memory');
     showToast(`Starred ${ids.length} memories.`);
   };
 
   const handleBulkAssignAlbum = (ids: string[], albumId: string | null) => {
     const set = new Set(ids);
+    const now = Date.now();
     const albumName = albumId ? albums.find((a) => a.id === albumId)?.title || 'Album' : 'Unassigned';
-    setMemories((prev) => prev.map((m) => (set.has(m.id) ? { ...m, albumId } : m)));
+    const updatedItems = memories
+      .filter((m) => set.has(m.id))
+      .map((m) => ({ ...m, albumId, updatedAtMs: now }));
+    setMemories((prev) =>
+      prev.map((m) => (set.has(m.id) ? { ...m, albumId, updatedAtMs: now } : m))
+    );
+    if (isAuthorizedAdmin && updatedItems.length > 0) {
+      void pushPublicArchive(updatedItems, [], []).catch(() => {});
+    }
     recordAudit('Bulk assigned album', `${ids.length} items → ${albumName}`, 'memory');
     showToast(`Moved ${ids.length} items to ${albumName}.`);
   };
@@ -638,18 +828,31 @@ export default function App() {
     const tag = normalizeTag(rawTag);
     if (!tag) return;
     const set = new Set(ids);
+    const now = Date.now();
+    const updatedItems = memories
+      .filter((m) => set.has(m.id) && !m.tags.includes(tag))
+      .map((m) => ({ ...m, tags: [...m.tags, tag], updatedAtMs: now }));
     setMemories((prev) =>
       prev.map((m) =>
-        set.has(m.id) && !m.tags.includes(tag) ? { ...m, tags: [...m.tags, tag] } : m
+        set.has(m.id) && !m.tags.includes(tag)
+          ? { ...m, tags: [...m.tags, tag], updatedAtMs: now }
+          : m
       )
     );
+    if (isAuthorizedAdmin && updatedItems.length > 0) {
+      void pushPublicArchive(updatedItems, [], []).catch(() => {});
+    }
     recordAudit('Bulk tagged memories', `#${tag} added to ${ids.length} items`, 'memory');
     showToast(`Added #${tag} to ${ids.length} memories.`);
   };
 
   const handleBulkMarkSynced = (ids: string[]) => {
     const set = new Set(ids);
+    const targets = memories.filter((m) => set.has(m.id));
     setMemories((prev) => prev.map((m) => (set.has(m.id) ? { ...m, cloudSynced: true } : m)));
+    if (isAuthorizedAdmin && targets.length > 0) {
+      void pushPublicArchive(targets, [], []).catch(() => {});
+    }
     recordAudit('Marked cloud synced', `${ids.length} memories`, 'sync');
     showToast(`Marked ${ids.length} items as synced.`);
   };
@@ -657,6 +860,10 @@ export default function App() {
   const handleBulkDelete = (ids: string[]) => {
     const set = new Set(ids);
     const targets = memories.filter((m) => set.has(m.id));
+    persistDeletedMemoryIds(ids);
+    if (targets.length >= memories.length) {
+      allowEmptyWriteRef.current = true;
+    }
     setMemories((prev) => prev.filter((m) => !set.has(m.id)));
     targets.forEach((m) => {
       void deleteLocalMedia(m.id);
@@ -680,14 +887,36 @@ export default function App() {
       updatedAtMs: Date.now(),
     };
     setAlbums((prev) => [album, ...prev]);
+    if (isAuthorizedAdmin) {
+      void publishAdminAlbum(album).catch(() => {});
+    }
     recordAudit('Created album', album.title, 'album');
     showToast(`Created album "${album.title}".`);
   };
 
   const handleDeleteAlbum = (id: string) => {
     const target = albums.find((a) => a.id === id);
+    deletedAlbumIdsRef.current.add(id);
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.deletedAlbumIds,
+        JSON.stringify(Array.from(deletedAlbumIdsRef.current).slice(-200))
+      );
+    } catch {}
+    const now = Date.now();
+    const affectedMemories = memories
+      .filter((m) => m.albumId === id)
+      .map((m) => ({ ...m, albumId: null, updatedAtMs: now }));
     setAlbums((prev) => prev.filter((a) => a.id !== id));
-    setMemories((prev) => prev.map((m) => (m.albumId === id ? { ...m, albumId: null } : m)));
+    setMemories((prev) =>
+      prev.map((m) => (m.albumId === id ? { ...m, albumId: null, updatedAtMs: now } : m))
+    );
+    if (isAuthorizedAdmin) {
+      void deleteAdminAlbum(id).catch(() => {});
+      if (affectedMemories.length > 0) {
+        void pushPublicArchive(affectedMemories, [], []).catch(() => {});
+      }
+    }
     if (target) {
       recordAudit('Deleted album', target.title, 'album');
       showToast(`Deleted album "${target.title}".`);
@@ -1017,6 +1246,7 @@ export default function App() {
             albums={isNonAdminSignedIn ? [] : albums}
             people={isNonAdminSignedIn ? [] : people}
             isDark={isDark}
+            isLoadingArchive={!isNonAdminSignedIn && !hasResolvedServerArchive && memories.length === 0}
             isAuthorizedAdmin={isAuthorizedAdmin}
             userEmail={authUser?.email || null}
             userDisplayName={

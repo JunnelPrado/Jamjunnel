@@ -1874,6 +1874,10 @@
     }
   }
 
+  .border-t-\[\#1E40AF\] {
+    border-top-color: #1e40af;
+  }
+
   .bg-\[\#0B0D12\] {
     background-color: #0b0d12;
   }
@@ -4832,6 +4836,10 @@
     border-color: var(--color-slate-200);
   }
 
+  .dark\:border-slate-600:where(.dark, .dark *) {
+    border-color: var(--color-slate-600);
+  }
+
   .dark\:border-slate-700:where(.dark, .dark *) {
     border-color: var(--color-slate-700);
   }
@@ -4878,6 +4886,10 @@
     .dark\:border-violet-500\/25:where(.dark, .dark *) {
       border-color: color-mix(in oklab, var(--color-violet-500) 25%, transparent);
     }
+  }
+
+  .dark\:border-t-\[\#60A5FA\]:where(.dark, .dark *) {
+    border-top-color: #60a5fa;
   }
 
   .dark\:bg-\[\#0B0F17\]:where(.dark, .dark *) {
