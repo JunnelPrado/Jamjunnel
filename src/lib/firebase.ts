@@ -729,9 +729,102 @@ export async function updateUserPrivateMemoryFavorite(
   }
 }
 
+const privateVideoUrlCache = new Map<string, string>();
+
+export async function saveUserPrivateVideoChunks(
+  uid: string,
+  memoryId: string,
+  file: Blob,
+  mimeType: string
+): Promise<number> {
+  const fb = ensureFirebase();
+  if (!fb) throw new Error('Cloud storage is unavailable.');
+  if (file.size > MAX_CLOUD_VIDEO_BYTES) {
+    throw new Error('Media exceeds the 4 MB cloud sync limit.');
+  }
+  const buffer = new Uint8Array(await file.arrayBuffer());
+  const total = Math.max(1, Math.ceil(buffer.length / VIDEO_CHUNK_RAW_BYTES));
+  if (total > 20) {
+    throw new Error('Media requires too many chunks for cloud sync.');
+  }
+  const safeMime = (mimeType || file.type || 'image/jpeg').slice(0, 100);
+  const now = Date.now();
+  try {
+    for (let i = 0; i < total; i++) {
+      const start = i * VIDEO_CHUNK_RAW_BYTES;
+      const slice = buffer.subarray(start, Math.min(buffer.length, start + VIDEO_CHUNK_RAW_BYTES));
+      let binary = '';
+      for (let j = 0; j < slice.length; j += 0x8000) {
+        binary += String.fromCharCode(...slice.subarray(j, j + 0x8000));
+      }
+      const b64 = btoa(binary);
+      const chunkId = `${memoryId}_${i}`;
+      await setDoc(doc(fb.db, 'users', uid, 'videoChunks', chunkId), {
+        memoryId,
+        index: i,
+        total,
+        mimeType: safeMime,
+        data: b64,
+        updatedAtMs: now,
+      });
+    }
+    return total;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${uid}/videoChunks/${memoryId}_0`);
+  }
+}
+
+export async function loadUserPrivateVideoUrl(
+  uid: string,
+  memoryId: string,
+  chunkCount: number,
+  fallbackMimeType?: string
+): Promise<string | null> {
+  if (!chunkCount || chunkCount <= 0) return null;
+  const cacheKey = `${uid}:${memoryId}`;
+  const cached = privateVideoUrlCache.get(cacheKey);
+  if (cached) return cached;
+  const fb = ensureFirebase();
+  if (!fb) return null;
+  try {
+    const safeCount = Math.min(20, Math.floor(chunkCount));
+    const snaps = await Promise.all(
+      Array.from({ length: safeCount }, (_, i) =>
+        getDoc(doc(fb.db, 'users', uid, 'videoChunks', `${memoryId}_${i}`))
+      )
+    );
+    const parts: BlobPart[] = [];
+    let resolvedMime = fallbackMimeType || 'image/jpeg';
+    for (let i = 0; i < snaps.length; i++) {
+      const snap = snaps[i];
+      if (!snap.exists()) return null;
+      const d = snap.data() as { data?: string; mimeType?: string };
+      if (!d.data || typeof d.data !== 'string') return null;
+      if (i === 0 && d.mimeType) resolvedMime = d.mimeType;
+      const bin = atob(d.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let j = 0; j < bin.length; j++) {
+        bytes[j] = bin.charCodeAt(j);
+      }
+      parts.push(bytes);
+    }
+    const blob = new Blob(parts, { type: resolvedMime });
+    const url = URL.createObjectURL(blob);
+    privateVideoUrlCache.set(cacheKey, url);
+    return url;
+  } catch (error) {
+    try {
+      handleFirestoreError(error, OperationType.GET, `users/${uid}/videoChunks/${memoryId}_0`);
+    } catch {
+      return null;
+    }
+  }
+}
+
 export async function deleteUserPrivateMemory(
   uid: string,
-  memoryId: string
+  memoryId: string,
+  videoChunkCount = 0
 ): Promise<void> {
   const fb = ensureFirebase();
   if (!fb) throw new Error('Cloud storage is unavailable.');
@@ -740,7 +833,17 @@ export async function deleteUserPrivateMemory(
     const batch = writeBatch(fb.db);
     batch.delete(doc(fb.db, 'users', uid, 'memories', memoryId));
     batch.delete(doc(fb.db, 'users', uid, 'thumbnails', memoryId));
+    const safeChunks = Math.min(20, Math.max(0, Math.floor(videoChunkCount)));
+    for (let i = 0; i < safeChunks; i++) {
+      batch.delete(doc(fb.db, 'users', uid, 'videoChunks', `${memoryId}_${i}`));
+    }
     await batch.commit();
+    const cacheKey = `${uid}:${memoryId}`;
+    const cachedUrl = privateVideoUrlCache.get(cacheKey);
+    if (cachedUrl) {
+      URL.revokeObjectURL(cachedUrl);
+      privateVideoUrlCache.delete(cacheKey);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -12,9 +12,9 @@ export const ASSETS = {
 export const SEED_PEOPLE: Person[] = [
   {
     id: 'person_jam',
-    name: 'Jam & Junnel',
+    name: 'Jamaica & Junnel',
     relationship: 'Archive Owners',
-    notes: 'Shared profile portrait for Jam & Junnel across the memories archive.',
+    notes: 'Shared profile portrait for Jamaica & Junnel across the memories archive.',
     avatarAssetKey: ASSETS.avatarJam,
     createdAtMs: 1735084800000,
     updatedAtMs: 1735084800000,

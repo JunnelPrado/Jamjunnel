@@ -168,6 +168,42 @@ export function getHdCameraLabel(slotCount: number, hdEnabled: boolean): string 
   return hdEnabled ? `${base} · HD` : base;
 }
 
+export const HD_VIDEO_FILTER_CLASS = 'contrast-[1.06] saturate-[1.06] brightness-[1.02]';
+
+export function computeHdTargetSize(
+  width: number,
+  height: number,
+  hdEnabled: boolean
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.round(width || 1));
+  const safeH = Math.max(1, Math.round(height || 1));
+  const longEdge = Math.max(safeW, safeH);
+
+  let scale = 1;
+  if (hdEnabled) {
+    if (longEdge < 1920) {
+      // Smart upscale smaller photos up to 2x (capped at 1920px) for genuine HD output
+      scale = Math.min(2, 1920 / longEdge);
+    } else if (longEdge > 2400) {
+      scale = 2400 / longEdge;
+    }
+  } else if (longEdge > 1280) {
+    scale = 1280 / longEdge;
+  }
+
+  return {
+    width: Math.max(1, Math.round(safeW * scale)),
+    height: Math.max(1, Math.round(safeH * scale)),
+  };
+}
+
+export function isHdMemory(memory: { tags?: string[]; cameraLabel?: string | null }): boolean {
+  if (Array.isArray(memory.tags) && memory.tags.some((t) => t.toLowerCase() === 'hd')) {
+    return true;
+  }
+  return Boolean(memory.cameraLabel && /\bHD\b/.test(memory.cameraLabel));
+}
+
 export function computeCollageRects(
   layoutId: CollageLayoutId,
   width: number,

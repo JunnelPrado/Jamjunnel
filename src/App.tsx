@@ -68,6 +68,7 @@ import {
   removeAuthorizedAdmin,
   saveHolidayConfig,
   saveUserPrivateMemory,
+  saveUserPrivateVideoChunks,
   saveUserProfile,
   setCachedPersonAvatar,
   signOutUser,
@@ -278,8 +279,8 @@ export default function App() {
   useEffect(() => {
     document.title =
       appMode === 'admin' && isAuthorizedAdmin
-        ? 'Jam & Junnel — Admin Console'
-        : 'Jam & Junnel — Memories Archive';
+        ? 'Jamaica & Junnel — Admin Console'
+        : 'Jamaica & Junnel — Memories Archive';
   }, [appMode, isAuthorizedAdmin]);
 
   useEffect(() => {
@@ -699,9 +700,39 @@ export default function App() {
   };
 
   // Non-admin Gmail private memory handlers (strictly isolated under users/{uid}; never touch publicMemories)
-  const handleCreatePrivateMemory = async (mem: Memory, thumbDataUrl?: string) => {
+  const handleCreatePrivateMemory = async (
+    mem: Memory,
+    thumbDataUrl?: string,
+    mediaBlob?: Blob
+  ) => {
     if (!authUser?.uid || isAuthorizedAdmin) return;
-    await saveUserPrivateMemory(authUser.uid, mem, thumbDataUrl);
+    let chunkCount = 0;
+    let hasCloudVideoChunks = false;
+
+    if (mediaBlob && mediaBlob.size <= MAX_CLOUD_VIDEO_BYTES) {
+      try {
+        chunkCount = await saveUserPrivateVideoChunks(
+          authUser.uid,
+          mem.id,
+          mediaBlob,
+          mem.mimeType
+        );
+        hasCloudVideoChunks = chunkCount > 0;
+      } catch {
+        const kindLabel = mem.mediaType === 'video' ? 'video clip' : 'HD photo';
+        showToast(`Could not sync ${kindLabel} for "${mem.title}". Preview image will still save.`);
+      }
+    }
+
+    await saveUserPrivateMemory(
+      authUser.uid,
+      {
+        ...mem,
+        hasCloudVideoChunks,
+        cloudVideoChunkCount: chunkCount,
+      },
+      thumbDataUrl
+    );
     showToast(`Added "${mem.title}" to your Gallery (visible only to you).`);
   };
 
@@ -717,7 +748,8 @@ export default function App() {
   const handleDeletePrivateMemory = async (memoryId: string) => {
     if (!authUser?.uid || isAuthorizedAdmin) return;
     try {
-      await deleteUserPrivateMemory(authUser.uid, memoryId);
+      const target = privateMemories.find((m) => m.id === memoryId);
+      await deleteUserPrivateMemory(authUser.uid, memoryId, target?.cloudVideoChunkCount || 0);
       void deleteLocalMedia(memoryId);
       showToast('Deleted private memory.');
     } catch {
@@ -1063,7 +1095,7 @@ export default function App() {
   // Exports & Imports
   const handleExportCsv = () => {
     const csv = memoriesToCsv(memories, albums);
-    downloadBlob(csv, `jam-junnel-analytics-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
+    downloadBlob(csv, `jamaica-junnel-analytics-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv;charset=utf-8;');
     const log: BackupLog = {
       id: makeId('log'),
       action: 'export',
@@ -1082,7 +1114,7 @@ export default function App() {
     const payload = buildArchiveExport(memories, albums, people);
     downloadBlob(
       JSON.stringify(payload, null, 2),
-      `jam-junnel-archive-${new Date().toISOString().slice(0, 10)}.json`,
+      `jamaica-junnel-archive-${new Date().toISOString().slice(0, 10)}.json`,
       'application/json'
     );
     const log: BackupLog = {

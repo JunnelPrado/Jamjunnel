@@ -131,7 +131,7 @@ export const HOLIDAY_STICKERS: readonly HolidayStickerSpec[] = [
     shortLabel: 'Xmas Tree',
     seasonTag: 'Christmas',
     greeting: "Merry Christmas & Season's Greetings",
-    message: 'Warmest wishes from Jam & Junnel — may every moment glow with laughter, peace, and favorite memories.',
+    message: 'Warmest wishes from Jamaica & Junnel — may every moment glow with laughter, peace, and favorite memories.',
     accentHex: '#15803D',
   },
   {

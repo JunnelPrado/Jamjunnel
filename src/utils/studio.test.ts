@@ -6,12 +6,14 @@ import {
   canAttachMusicToPost,
   canUseAdminStudio,
   computeCollageRects,
+  computeHdTargetSize,
   computeUnsharpMask,
   DEFAULT_ADJUSTMENTS,
   getCanvasDimensions,
   getHdCameraLabel,
   getHdUploadConfig,
   getLayoutSlotCount,
+  isHdMemory,
   sanitizeSoundtrack,
   validateStudioPostPayload,
 } from './studio';
@@ -185,6 +187,21 @@ describe('HD enhancement logic', () => {
     // Tiny image (< 3x3) returns safe copy without throwing
     const tiny = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255]);
     assert.deepEqual(Array.from(computeUnsharpMask(tiny, 2, 1, 0.5)), Array.from(tiny));
+  });
+
+  it('computes smart HD target dimensions and detects HD memories accurately', () => {
+    // Low-res photo upscales up to 2x capped at 1920px when HD is on
+    assert.deepEqual(computeHdTargetSize(800, 600, true), { width: 1600, height: 1200 });
+    assert.deepEqual(computeHdTargetSize(1200, 900, true), { width: 1920, height: 1440 });
+    // Very large photo preserves crisp 2400px HD long edge
+    assert.deepEqual(computeHdTargetSize(4000, 3000, true), { width: 2400, height: 1800 });
+    // Standard mode caps at 1280px
+    assert.deepEqual(computeHdTargetSize(4000, 3000, false), { width: 1280, height: 960 });
+    assert.deepEqual(computeHdTargetSize(800, 600, false), { width: 800, height: 600 });
+
+    assert.equal(isHdMemory({ tags: ['hd', 'travel'] }), true);
+    assert.equal(isHdMemory({ tags: [], cameraLabel: 'HD Video' }), true);
+    assert.equal(isHdMemory({ tags: ['beach'], cameraLabel: 'Studio Edit' }), false);
   });
 });
 

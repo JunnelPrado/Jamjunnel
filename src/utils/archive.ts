@@ -75,14 +75,17 @@ export function normalizePeopleArchive(people: Person[]): Person[] {
   );
   const hasJam = withoutJunnel.some((p) => p.id === 'person_jam');
   const normalized = withoutJunnel.map((p) => {
-    if (p.id === 'person_jam' && p.name.trim().toLowerCase() === 'jam') {
+    const lowerName = p.name.trim().toLowerCase();
+    if (p.id === 'person_jam' && (lowerName === 'jam' || lowerName === 'jam & junnel')) {
       return {
         ...p,
-        name: 'Jam & Junnel',
+        name: 'Jamaica & Junnel',
         relationship: p.relationship === 'Archive Owner' ? 'Archive Owners' : p.relationship,
-        notes: p.notes.includes('shoulder-length dark brown hair')
-          ? 'Shared profile portrait for Jam & Junnel across the memories archive.'
-          : p.notes,
+        notes:
+          p.notes.includes('shoulder-length dark brown hair') ||
+          p.notes.includes('Jam & Junnel')
+            ? 'Shared profile portrait for Jamaica & Junnel across the memories archive.'
+            : p.notes,
       };
     }
     return p;
@@ -91,9 +94,9 @@ export function normalizePeopleArchive(people: Person[]): Person[] {
     return [
       {
         id: 'person_jam',
-        name: 'Jam & Junnel',
+        name: 'Jamaica & Junnel',
         relationship: 'Archive Owners',
-        notes: 'Shared profile portrait for Jam & Junnel across the memories archive.',
+        notes: 'Shared profile portrait for Jamaica & Junnel across the memories archive.',
         avatarAssetKey: SEED_MEDIA_FALLBACK.person_jam,
         createdAtMs: 1735084800000,
         updatedAtMs: 1735084800000,

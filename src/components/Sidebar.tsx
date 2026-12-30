@@ -77,7 +77,7 @@ export function Sidebar({
         <div className="flex items-center min-w-0">
           <div className="min-w-0">
             <div className="font-[family-name:var(--font-display)] text-[16px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate">
-              Jam &amp; Junnel
+              Jamaica &amp; Junnel
             </div>
             <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
               Archive Console

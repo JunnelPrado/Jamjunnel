@@ -316,6 +316,13 @@ service cloud.firestore {
         allow delete: if isValidId(userId) && isValidId(thumbnailId) && isOwner(userId);
       }
 
+      match /videoChunks/{chunkId} {
+        allow get: if isValidId(userId) && isValidId(chunkId) && isOwner(userId);
+        allow list: if false;
+        allow create, update: if isValidId(userId) && isValidId(chunkId) && isValidVideoChunk(incoming()) && isOwner(userId);
+        allow delete: if isValidId(userId) && isValidId(chunkId) && isOwner(userId);
+      }
+
       match /albums/{albumId} {
         allow get: if isValidId(userId) && isValidId(albumId) && isOwner(userId);
         allow list: if isOwner(userId);

@@ -11246,9 +11246,9 @@ var import_react$1 = /* @__PURE__ */ __toESM(require_react()), import_react = /*
 var import_client = require_client();
 var SEED_PEOPLE = [{
 	id: "person_jam",
-	name: "Jam & Junnel",
+	name: "Jamaica & Junnel",
 	relationship: "Archive Owners",
-	notes: "Shared profile portrait for Jam & Junnel across the memories archive.",
+	notes: "Shared profile portrait for Jamaica & Junnel across the memories archive.",
 	avatarAssetKey: {
 		heroSunset: "./hero_couple_sunset_1798256953155_b7a599a7.jpg",
 		cafeMorning: "./memory_cafe_morning_1798256954756_b0aeba08.jpg",
@@ -11416,19 +11416,20 @@ function normalizePeopleArchive(people) {
 	const withoutJunnel = people.filter((p) => p.id !== "person_junnel" && p.name.trim().toLowerCase() !== "junnel");
 	const hasJam = withoutJunnel.some((p) => p.id === "person_jam");
 	const normalized = withoutJunnel.map((p) => {
-		if (p.id === "person_jam" && p.name.trim().toLowerCase() === "jam") return {
+		const lowerName = p.name.trim().toLowerCase();
+		if (p.id === "person_jam" && (lowerName === "jam" || lowerName === "jam & junnel")) return {
 			...p,
-			name: "Jam & Junnel",
+			name: "Jamaica & Junnel",
 			relationship: p.relationship === "Archive Owner" ? "Archive Owners" : p.relationship,
-			notes: p.notes.includes("shoulder-length dark brown hair") ? "Shared profile portrait for Jam & Junnel across the memories archive." : p.notes
+			notes: p.notes.includes("shoulder-length dark brown hair") || p.notes.includes("Jam & Junnel") ? "Shared profile portrait for Jamaica & Junnel across the memories archive." : p.notes
 		};
 		return p;
 	});
 	if (!hasJam && normalized.length === 0) return [{
 		id: "person_jam",
-		name: "Jam & Junnel",
+		name: "Jamaica & Junnel",
 		relationship: "Archive Owners",
-		notes: "Shared profile portrait for Jam & Junnel across the memories archive.",
+		notes: "Shared profile portrait for Jamaica & Junnel across the memories archive.",
 		avatarAssetKey: SEED_MEDIA_FALLBACK.person_jam,
 		createdAtMs: 17350848e5,
 		updatedAtMs: 17350848e5
@@ -12051,7 +12052,7 @@ var HOLIDAY_STICKERS = [
 		shortLabel: "Xmas Tree",
 		seasonTag: "Christmas",
 		greeting: "Merry Christmas & Season's Greetings",
-		message: "Warmest wishes from Jam & Junnel — may every moment glow with laughter, peace, and favorite memories.",
+		message: "Warmest wishes from Jamaica & Junnel — may every moment glow with laughter, peace, and favorite memories.",
 		accentHex: "#15803D"
 	},
 	{
@@ -52149,6 +52150,25 @@ function getHdCameraLabel(slotCount, hdEnabled) {
 	const base = slotCount > 1 ? `Studio Collage (${slotCount} photos)` : "Studio Edit";
 	return hdEnabled ? `${base} · HD` : base;
 }
+var HD_VIDEO_FILTER_CLASS = "contrast-[1.06] saturate-[1.06] brightness-[1.02]";
+function computeHdTargetSize(width, height, hdEnabled) {
+	const safeW = Math.max(1, Math.round(width || 1));
+	const safeH = Math.max(1, Math.round(height || 1));
+	const longEdge = Math.max(safeW, safeH);
+	let scale = 1;
+	if (hdEnabled) {
+		if (longEdge < 1920) scale = Math.min(2, 1920 / longEdge);
+		else if (longEdge > 2400) scale = 2400 / longEdge;
+	} else if (longEdge > 1280) scale = 1280 / longEdge;
+	return {
+		width: Math.max(1, Math.round(safeW * scale)),
+		height: Math.max(1, Math.round(safeH * scale))
+	};
+}
+function isHdMemory(memory) {
+	if (Array.isArray(memory.tags) && memory.tags.some((t) => t.toLowerCase() === "hd")) return true;
+	return Boolean(memory.cameraLabel && /\bHD\b/.test(memory.cameraLabel));
+}
 function computeCollageRects(layoutId, width, height, gap) {
 	const safeGap = Math.max(0, Math.min(48, Math.round(gap)));
 	const innerW = Math.max(10, width - safeGap * 2);
@@ -52395,6 +52415,8 @@ function sanitizeSoundtrack(track) {
 		displayStyle
 	};
 }
+// src/lib/firebase.ts
+var MAX_CLOUD_VIDEO_BYTES = 4194304;
 var VIDEO_CHUNK_RAW_BYTES = 368640;
 var PRIMARY_OWNER_EMAIL = "junnelentoma@gmail.com";
 var BOOTSTRAPPED_ADMIN_EMAILS = ["junnelentoma@gmail.com", "entoma.junnel25@gmail.com"];
@@ -52894,7 +52916,73 @@ async function updateUserPrivateMemoryFavorite(uid, memory, isFavorite) {
 		handleFirestoreError(error, "update", path);
 	}
 }
-async function deleteUserPrivateMemory(uid, memoryId) {
+var privateVideoUrlCache = /* @__PURE__ */ new Map();
+async function saveUserPrivateVideoChunks(uid, memoryId, file, mimeType) {
+	const fb = ensureFirebase();
+	if (!fb) throw new Error("Cloud storage is unavailable.");
+	if (file.size > 4194304) throw new Error("Media exceeds the 4 MB cloud sync limit.");
+	const buffer = new Uint8Array(await file.arrayBuffer());
+	const total = Math.max(1, Math.ceil(buffer.length / VIDEO_CHUNK_RAW_BYTES));
+	if (total > 20) throw new Error("Media requires too many chunks for cloud sync.");
+	const safeMime = (mimeType || file.type || "image/jpeg").slice(0, 100);
+	const now = Date.now();
+	try {
+		for (let i = 0; i < total; i++) {
+			const start = i * VIDEO_CHUNK_RAW_BYTES;
+			const slice = buffer.subarray(start, Math.min(buffer.length, start + VIDEO_CHUNK_RAW_BYTES));
+			let binary = "";
+			for (let j = 0; j < slice.length; j += 32768) binary += String.fromCharCode(...slice.subarray(j, j + 32768));
+			const b64 = btoa(binary);
+			const chunkId = `${memoryId}_${i}`;
+			await setDoc(Ye(fb.db, "users", uid, "videoChunks", chunkId), {
+				memoryId,
+				index: i,
+				total,
+				mimeType: safeMime,
+				data: b64,
+				updatedAtMs: now
+			});
+		}
+		return total;
+	} catch (error) {
+		handleFirestoreError(error, "write", `users/${uid}/videoChunks/${memoryId}_0`);
+	}
+}
+async function loadUserPrivateVideoUrl(uid, memoryId, chunkCount, fallbackMimeType) {
+	if (!chunkCount || chunkCount <= 0) return null;
+	const cacheKey = `${uid}:${memoryId}`;
+	const cached = privateVideoUrlCache.get(cacheKey);
+	if (cached) return cached;
+	const fb = ensureFirebase();
+	if (!fb) return null;
+	try {
+		const snaps = await Promise.all(Array.from({ length: Math.min(20, Math.floor(chunkCount)) }, (_, i) => getDoc(Ye(fb.db, "users", uid, "videoChunks", `${memoryId}_${i}`))));
+		const parts = [];
+		let resolvedMime = fallbackMimeType || "image/jpeg";
+		for (let i = 0; i < snaps.length; i++) {
+			const snap = snaps[i];
+			if (!snap.exists()) return null;
+			const d = snap.data();
+			if (!d.data || typeof d.data !== "string") return null;
+			if (i === 0 && d.mimeType) resolvedMime = d.mimeType;
+			const bin = atob(d.data);
+			const bytes = new Uint8Array(bin.length);
+			for (let j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
+			parts.push(bytes);
+		}
+		const blob = new Blob(parts, { type: resolvedMime });
+		const url = URL.createObjectURL(blob);
+		privateVideoUrlCache.set(cacheKey, url);
+		return url;
+	} catch (error) {
+		try {
+			handleFirestoreError(error, "get", `users/${uid}/videoChunks/${memoryId}_0`);
+		} catch {
+			return null;
+		}
+	}
+}
+async function deleteUserPrivateMemory(uid, memoryId, videoChunkCount = 0) {
 	const fb = ensureFirebase();
 	if (!fb) throw new Error("Cloud storage is unavailable.");
 	const path = `users/${uid}/memories/${memoryId}`;
@@ -52902,7 +52990,15 @@ async function deleteUserPrivateMemory(uid, memoryId) {
 		const batch = writeBatch(fb.db);
 		batch.delete(Ye(fb.db, "users", uid, "memories", memoryId));
 		batch.delete(Ye(fb.db, "users", uid, "thumbnails", memoryId));
+		const safeChunks = Math.min(20, Math.max(0, Math.floor(videoChunkCount)));
+		for (let i = 0; i < safeChunks; i++) batch.delete(Ye(fb.db, "users", uid, "videoChunks", `${memoryId}_${i}`));
 		await batch.commit();
+		const cacheKey = `${uid}:${memoryId}`;
+		const cachedUrl = privateVideoUrlCache.get(cacheKey);
+		if (cachedUrl) {
+			URL.revokeObjectURL(cachedUrl);
+			privateVideoUrlCache.delete(cacheKey);
+		}
 	} catch (error) {
 		handleFirestoreError(error, "delete", path);
 	}
@@ -53283,7 +53379,96 @@ function compressImageToDataUrl(file, maxEdge = 960, quality = .82) {
 		reader.readAsDataURL(file);
 	});
 }
-function extractVideoPoster(file) {
+function enhanceImageFileToHd(file, hdEnabled, maxBlobBytes = 4194304, maxThumbChars = 72e4) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onerror = () => reject(/* @__PURE__ */ new Error("Could not read image file"));
+		reader.onload = () => {
+			const img = new Image();
+			img.onerror = () => reject(/* @__PURE__ */ new Error("Could not decode image"));
+			img.onload = async () => {
+				try {
+					const target = computeHdTargetSize(img.naturalWidth || img.width, img.naturalHeight || img.height, hdEnabled);
+					const canvas = document.createElement("canvas");
+					canvas.width = target.width;
+					canvas.height = target.height;
+					const ctx = canvas.getContext("2d");
+					if (!ctx) {
+						reject(/* @__PURE__ */ new Error("Canvas unavailable"));
+						return;
+					}
+					ctx.imageSmoothingEnabled = true;
+					ctx.imageSmoothingQuality = hdEnabled ? "high" : "medium";
+					if (hdEnabled) ctx.filter = "brightness(101%) contrast(104%) saturate(105%)";
+					ctx.drawImage(img, 0, 0, target.width, target.height);
+					ctx.filter = "none";
+					if (hdEnabled && target.width >= 3 && target.height >= 3) try {
+						const sharpened = computeUnsharpMask(ctx.getImageData(0, 0, target.width, target.height).data, target.width, target.height, .38);
+						ctx.putImageData(new ImageData(new Uint8ClampedArray(sharpened), target.width, target.height), 0, 0);
+					} catch {}
+					let thumbDataUrl = "";
+					const thumbCanvas = document.createElement("canvas");
+					const thumbScale = Math.min(1, 1080 / Math.max(target.width, target.height));
+					thumbCanvas.width = Math.max(1, Math.round(target.width * thumbScale));
+					thumbCanvas.height = Math.max(1, Math.round(target.height * thumbScale));
+					const tctx = thumbCanvas.getContext("2d");
+					if (tctx) {
+						tctx.imageSmoothingEnabled = true;
+						tctx.imageSmoothingQuality = "high";
+						tctx.drawImage(canvas, 0, 0, thumbCanvas.width, thumbCanvas.height);
+						const qualities = hdEnabled ? [
+							.88,
+							.8,
+							.72,
+							.64
+						] : [.74, .64];
+						thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", qualities[0]);
+						for (let i = 1; i < qualities.length && thumbDataUrl.length > maxThumbChars; i++) thumbDataUrl = thumbCanvas.toDataURL("image/jpeg", qualities[i]);
+						if (thumbDataUrl.length > maxThumbChars) {
+							const smaller = document.createElement("canvas");
+							smaller.width = Math.max(1, Math.round(thumbCanvas.width * .68));
+							smaller.height = Math.max(1, Math.round(thumbCanvas.height * .68));
+							const sctx = smaller.getContext("2d");
+							if (sctx) {
+								sctx.drawImage(thumbCanvas, 0, 0, smaller.width, smaller.height);
+								thumbDataUrl = smaller.toDataURL("image/jpeg", .62);
+							}
+						}
+					} else thumbDataUrl = canvas.toDataURL("image/jpeg", .72);
+					let hdBlob;
+					if (hdEnabled) {
+						const encode = (q) => new Promise((res) => canvas.toBlob(res, "image/jpeg", q));
+						for (const q of [
+							.92,
+							.86,
+							.79,
+							.72
+						]) {
+							const candidate = await encode(q);
+							if (candidate && candidate.size <= maxBlobBytes) {
+								hdBlob = candidate;
+								break;
+							}
+						}
+					}
+					resolve({
+						thumbDataUrl,
+						hdBlob,
+						width: target.width,
+						height: target.height
+					});
+				} catch (err) {
+					reject(err);
+				}
+			};
+			img.src = String(reader.result);
+		};
+		reader.readAsDataURL(file);
+	});
+}
+function extractVideoPoster(file, opts) {
+	const hdEnabled = Boolean(opts?.hdEnabled);
+	const maxThumbChars = opts?.maxThumbChars ?? 72e4;
 	return new Promise((resolve, reject) => {
 		const url = URL.createObjectURL(file);
 		const video = document.createElement("video");
@@ -53300,7 +53485,7 @@ function extractVideoPoster(file) {
 			video.currentTime = Number.isFinite(targetTime) ? targetTime : 0;
 		};
 		video.onseeked = () => {
-			const scale = Math.min(1, 960 / Math.max(video.videoWidth || 1, video.videoHeight || 1));
+			const scale = Math.min(1, (hdEnabled ? 1280 : 960) / Math.max(video.videoWidth || 1, video.videoHeight || 1));
 			const w = Math.max(1, Math.round((video.videoWidth || 640) * scale));
 			const h = Math.max(1, Math.round((video.videoHeight || 360) * scale));
 			const canvas = document.createElement("canvas");
@@ -53312,9 +53497,25 @@ function extractVideoPoster(file) {
 				reject(/* @__PURE__ */ new Error("Canvas unavailable"));
 				return;
 			}
+			ctx.imageSmoothingEnabled = true;
+			ctx.imageSmoothingQuality = hdEnabled ? "high" : "medium";
+			if (hdEnabled) ctx.filter = "brightness(101%) contrast(105%) saturate(105%)";
 			ctx.drawImage(video, 0, 0, w, h);
+			ctx.filter = "none";
+			if (hdEnabled && w >= 3 && h >= 3) try {
+				const sharpened = computeUnsharpMask(ctx.getImageData(0, 0, w, h).data, w, h, .35);
+				ctx.putImageData(new ImageData(new Uint8ClampedArray(sharpened), w, h), 0, 0);
+			} catch {}
+			const qualities = hdEnabled ? [
+				.88,
+				.8,
+				.72,
+				.64
+			] : [.8, .68];
+			let dataUrl = canvas.toDataURL("image/jpeg", qualities[0]);
+			for (let i = 1; i < qualities.length && dataUrl.length > maxThumbChars; i++) dataUrl = canvas.toDataURL("image/jpeg", qualities[i]);
 			const result = {
-				dataUrl: canvas.toDataURL("image/jpeg", .8),
+				dataUrl,
 				width: video.videoWidth || w,
 				height: video.videoHeight || h,
 				durationSec: Math.round(video.duration || 0)
@@ -55285,7 +55486,7 @@ function Sidebar({ activeView, onSelectView, counts, syncStatus, userEmail, isAu
 						className: "min-w-0",
 						children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 							className: "font-[family-name:var(--font-display)] text-[16px] font-semibold leading-tight text-slate-900 dark:text-slate-100 truncate",
-							children: "Jam & Junnel"
+							children: "Jamaica & Junnel"
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 							className: "text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate",
 							children: "Archive Console"
@@ -90128,6 +90329,9 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const [personIds, setPersonIds] = import_react.useState(privateMode ? [] : people.slice(0, 2).map((p) => p.id));
 	const [saving, setSaving] = import_react.useState(false);
 	const [error, setError] = import_react.useState(null);
+	const [hdEnabled, setHdEnabled] = import_react.useState(false);
+	const [previewUrl, setPreviewUrl] = import_react.useState(null);
+	const [mediaMeta, setMediaMeta] = import_react.useState(null);
 	const [locationResults, setLocationResults] = import_react.useState([]);
 	const [locationMenuOpen, setLocationMenuOpen] = import_react.useState(false);
 	const [locationSearching, setLocationSearching] = import_react.useState(false);
@@ -90143,6 +90347,19 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const [aiError, setAiError] = import_react.useState(null);
 	const [aiSuggestions, setAiSuggestions] = import_react.useState([]);
 	const previewCacheRef = import_react.useRef(null);
+	import_react.useEffect(() => {
+		if (!file) {
+			setPreviewUrl(null);
+			setMediaMeta(null);
+			return;
+		}
+		const url = URL.createObjectURL(file);
+		setPreviewUrl(url);
+		setMediaMeta(null);
+		return () => {
+			URL.revokeObjectURL(url);
+		};
+	}, [file]);
 	import_react.useEffect(() => {
 		if (!locationMenuOpen) return;
 		const onPointerDown = (e) => {
@@ -90334,6 +90551,8 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 		setCaption("");
 		setLocation("");
 		setTagsText("");
+		setHdEnabled(false);
+		setMediaMeta(null);
 		setLocationResults([]);
 		setLocationMenuOpen(false);
 		setLocationError(null);
@@ -90359,51 +90578,64 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 			let height = 1200;
 			let durationSec = 0;
 			let dataUrl = "";
+			let mimeType = file?.type || "image/jpeg";
+			let sizeBytes = file?.size || 125e4;
+			let mediaBlobToSync;
 			if (file) {
 				if (isVideo) {
-					const poster = await extractVideoPoster(file);
+					const poster = await extractVideoPoster(file, { hdEnabled });
 					dataUrl = poster.dataUrl;
 					width = poster.width;
 					height = poster.height;
 					durationSec = poster.durationSec;
+					await saveMediaBlob(id, file);
+					await saveThumbnail(id, dataUrl);
+					if (file.size <= 4194304) mediaBlobToSync = file;
 				} else {
-					let img = await compressImageToDataUrl(file, 960, .72);
-					if (img.dataUrl.length > 74e4) img = await compressImageToDataUrl(file, 720, .62);
-					dataUrl = img.dataUrl;
-					width = img.width;
-					height = img.height;
+					const enhanced = await enhanceImageFileToHd(file, hdEnabled, MAX_CLOUD_VIDEO_BYTES, 72e4);
+					dataUrl = enhanced.thumbDataUrl;
+					width = enhanced.width;
+					height = enhanced.height;
+					if (hdEnabled && enhanced.hdBlob) {
+						mimeType = "image/jpeg";
+						sizeBytes = enhanced.hdBlob.size;
+						await saveMediaBlob(id, enhanced.hdBlob);
+						mediaBlobToSync = enhanced.hdBlob;
+					} else await saveMediaBlob(id, file);
+					await saveThumbnail(id, dataUrl);
 				}
-				await saveMediaBlob(id, file);
-				await saveThumbnail(id, dataUrl);
 			}
-			const willUploadVideoChunks = Boolean(file && isVideo && !privateMode && file.size <= 4194304);
+			const willUploadChunks = Boolean(mediaBlobToSync && mediaBlobToSync.size <= 4194304);
+			const cameraLabel = file && hdEnabled ? isVideo ? "HD Video" : "HD Photo" : void 0;
+			const mergedTags = normalizeTags([...tagsText.split(","), ...file && hdEnabled ? ["hd"] : []]);
 			await onCreated({
 				id,
 				title: title.trim() || file?.name.replace(/\.[^.]+$/, "") || "Untitled Memory",
 				caption: caption.trim(),
 				mediaType: isVideo ? "video" : "photo",
-				mimeType: file?.type || "image/jpeg",
+				mimeType,
 				capturedAt,
 				location: location.trim(),
 				mood,
 				albumId: privateMode ? null : albumId || null,
-				tags: normalizeTags(tagsText.split(",")),
+				tags: mergedTags,
 				personIds: privateMode ? [] : personIds,
 				faces: [],
 				isFavorite: false,
 				durationSec,
-				sizeBytes: file?.size || 125e4,
+				sizeBytes,
 				width,
 				height,
+				...cameraLabel ? { cameraLabel } : {},
 				assetKey: privateMode ? `vault:${id}` : `cloud:${id}`,
 				hasCloudThumb: Boolean(dataUrl),
-				hasCloudVideoChunks: willUploadVideoChunks,
+				hasCloudVideoChunks: willUploadChunks,
 				cloudVideoChunkCount: 0,
 				cloudSynced: false,
-				checksum: simpleChecksum(`${id}:${title}:${file?.size || 0}`),
+				checksum: simpleChecksum(`${id}:${title}:${sizeBytes}:${hdEnabled ? "hd" : "sd"}`),
 				createdAtMs: Date.now(),
 				updatedAtMs: Date.now()
-			}, dataUrl || void 0, isVideo && file && !privateMode ? file : void 0);
+			}, dataUrl || void 0, mediaBlobToSync);
 			resetForm();
 			onClose();
 		} catch (err) {
@@ -90439,37 +90671,129 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 						children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-4 w-4" })
 					})]
 				}),
-				/* @__PURE__ */ import_jsx_runtime.jsxs("label", {
-					className: "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center transition-colors hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900/60 dark:hover:border-[#60A5FA]",
+				/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "space-y-2.5",
 					children: [
-						/* @__PURE__ */ import_jsx_runtime.jsx(HardDriveUpload, { className: "h-5 w-5 text-slate-400" }),
-						/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-sm font-medium text-slate-700 dark:text-slate-200",
-							children: file ? file.name : "Choose a photo or video file"
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+								className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+								children: "Photo or Video Attachment"
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => setHdEnabled((prev) => !prev),
+								"aria-pressed": hdEnabled,
+								"aria-label": hdEnabled ? "Turn HD off for attached media" : "Turn HD on for attached media",
+								title: hdEnabled ? "HD is ON — enhances photo resolution & sharpness, sharpens video poster, and keeps video lossless" : "HD is OFF — click to enhance attached photo or video in HD",
+								className: `inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${hdEnabled ? "border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-[#2563EB]/20 dark:text-[#93C5FD]" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"}`,
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+									viewBox: "0 0 24 18",
+									fill: "none",
+									"aria-hidden": "true",
+									className: "h-4 w-5 shrink-0",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("rect", {
+										x: "1",
+										y: "1",
+										width: "22",
+										height: "16",
+										rx: "3.5",
+										stroke: "currentColor",
+										strokeWidth: "1.75"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("text", {
+										x: "12",
+										y: "12.2",
+										textAnchor: "middle",
+										fill: "currentColor",
+										fontSize: "8.8",
+										fontWeight: "700",
+										fontFamily: "system-ui, -apple-system, sans-serif",
+										letterSpacing: "0.02em",
+										children: "HD"
+									})]
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: hdEnabled ? "HD On" : "HD Off" })]
+							})]
 						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-							className: "text-xs text-slate-400",
-							children: privateMode ? "Stored privately in your account and displayed only in your Gallery." : "Stored securely with automatic preview generation."
+						/* @__PURE__ */ import_jsx_runtime.jsxs("label", {
+							className: "flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-5 text-center transition-colors hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900/60 dark:hover:border-[#60A5FA]",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsx(HardDriveUpload, { className: "h-5 w-5 text-slate-400" }),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-sm font-medium text-slate-700 dark:text-slate-200",
+									children: file ? file.name : "Choose a photo or video file"
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-xs text-slate-400",
+									children: hdEnabled ? "HD active: photos upscale & sharpen up to 2400 px; videos keep original quality with HD clarity." : privateMode ? "Stored privately in your account and displayed only in your Gallery." : "Stored securely with automatic preview generation."
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+									type: "file",
+									accept: "image/*,video/*",
+									className: "hidden",
+									onChange: (e) => {
+										const nextFile = e.target.files?.[0] || null;
+										setFile(nextFile);
+										previewCacheRef.current = null;
+										setTitleAiSuggestions([]);
+										setTitleAiError(null);
+										setAiSuggestions([]);
+										setAiError(null);
+									}
+								})
+							]
 						}),
-						/* @__PURE__ */ import_jsx_runtime.jsx("input", {
-							type: "file",
-							accept: "image/*,video/*",
-							className: "hidden",
-							onChange: (e) => {
-								const nextFile = e.target.files?.[0] || null;
-								setFile(nextFile);
-								previewCacheRef.current = null;
-								setTitleAiSuggestions([]);
-								setTitleAiError(null);
-								setAiSuggestions([]);
-								setAiError(null);
-							}
+						file && previewUrl && (() => {
+							const isVideoFile = file.type.startsWith("video/");
+							const targetDims = mediaMeta && !isVideoFile ? computeHdTargetSize(mediaMeta.width, mediaMeta.height, hdEnabled) : null;
+							return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "overflow-hidden rounded-xl border border-slate-200 bg-slate-950 dark:border-slate-700",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "relative flex max-h-56 items-center justify-center overflow-hidden bg-black",
+									children: isVideoFile ? /* @__PURE__ */ import_jsx_runtime.jsx("video", {
+										src: previewUrl,
+										controls: true,
+										playsInline: true,
+										onLoadedMetadata: (ev) => {
+											const v = ev.currentTarget;
+											if (v.videoWidth && v.videoHeight) setMediaMeta({
+												width: v.videoWidth,
+												height: v.videoHeight,
+												durationSec: Math.round(v.duration || 0)
+											});
+										},
+										className: `max-h-56 w-full object-contain bg-black transition-[filter] duration-200 ${hdEnabled ? "contrast-[1.06] saturate-[1.06] brightness-[1.02]" : ""}`
+									}) : /* @__PURE__ */ import_jsx_runtime.jsx("img", {
+										src: previewUrl,
+										alt: file.name,
+										onLoad: (ev) => {
+											const im = ev.currentTarget;
+											if (im.naturalWidth && im.naturalHeight) setMediaMeta({
+												width: im.naturalWidth,
+												height: im.naturalHeight
+											});
+										},
+										className: `max-h-56 w-full object-contain bg-black transition-[filter] duration-200 ${hdEnabled ? "contrast-[1.06] saturate-[1.06] brightness-[1.02]" : ""}`
+									})
+								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 dark:bg-slate-900 dark:text-slate-300 border-t border-slate-200 dark:border-slate-800",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: "font-mono tabular-nums truncate",
+										children: mediaMeta ? isVideoFile ? `${mediaMeta.width}×${mediaMeta.height} px${mediaMeta.durationSec ? ` · ${mediaMeta.durationSec}s` : ""}` : targetDims && hdEnabled && (targetDims.width !== mediaMeta.width || targetDims.height !== mediaMeta.height) ? `${mediaMeta.width}×${mediaMeta.height} → ${targetDims.width}×${targetDims.height} px` : `${targetDims ? `${targetDims.width}×${targetDims.height}` : `${mediaMeta.width}×${mediaMeta.height}`} px` : "Analyzing media…"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+										className: hdEnabled ? "font-medium text-[#1E40AF] dark:text-[#60A5FA]" : "text-slate-400",
+										children: hdEnabled ? isVideoFile ? "HD clarity & lossless video" : "HD sharpening & full-res sync" : "Standard quality"
+									})]
+								})]
+							});
+						})(),
+						file && file.type.startsWith("video/") && file.size > 4194304 && /* @__PURE__ */ import_jsx_runtime.jsxs("p", {
+							className: "rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
+							children: [
+								"This video is over 4 MB, so its ",
+								hdEnabled ? "HD poster image" : "poster image",
+								" will sync to other devices while the full video plays locally on this device. Trim or compress under 4 MB for full cross-device playback."
+							]
 						})
 					]
-				}),
-				file && file.type.startsWith("video/") && !privateMode && file.size > 4194304 && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-					className: "rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200",
-					children: "This video is over 4 MB, so only its poster image will sync to other devices. Trim or compress videos under 4 MB for full cross-device playback."
 				}),
 				error && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
 					className: "text-xs text-red-600 dark:text-red-400",
@@ -92225,13 +92549,13 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 										behavior: "smooth"
 									});
 								},
-								"aria-label": "Jam & Junnel Memories Archive",
+								"aria-label": "Jamaica & Junnel Memories Archive",
 								className: "flex items-center text-left shrink-0",
 								children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "leading-tight",
 									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "font-[family-name:var(--font-display)] text-[17px] font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap",
-										children: "Jam & Junnel"
+										children: "Jamaica & Junnel"
 									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "text-[11px] text-slate-500 dark:text-slate-400",
 										children: "Memories Archive"
@@ -93009,7 +93333,7 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 					children: [
 						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
 							className: "font-medium text-slate-700 dark:text-slate-300",
-							children: "Jam & Junnel"
+							children: "Jamaica & Junnel"
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Private Memories Archive · Cloud Backup" }),
 						/* @__PURE__ */ import_jsx_runtime.jsx("span", {
@@ -93329,7 +93653,7 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 						return;
 					}
 					if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-						const cloudUrl = await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType);
+						const cloudUrl = isPrivateOwned && privateVaultUid ? await loadUserPrivateVideoUrl(privateVaultUid, memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType) : await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType);
 						if (active && cloudUrl) setVideoUrl(cloudUrl);
 					}
 				} finally {
@@ -93346,7 +93670,7 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 				return;
 			}
 			if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-				const cloudUrl = await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType || "image/jpeg");
+				const cloudUrl = isPrivateOwned && privateVaultUid ? await loadUserPrivateVideoUrl(privateVaultUid, memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType || "image/jpeg") : await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType || "image/jpeg");
 				if (active && cloudUrl) setHdImageUrl(cloudUrl);
 			}
 		};
@@ -93355,7 +93679,11 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 			active = false;
 			if (revokeUrl) URL.revokeObjectURL(revokeUrl);
 		};
-	}, [memory]);
+	}, [
+		memory,
+		isPrivateOwned,
+		privateVaultUid
+	]);
 	if (!memory) return null;
 	const album = memory.albumId ? albums.find((a) => a.id === memory.albumId) : null;
 	const isVideo = memory.mediaType === "video";
@@ -93399,7 +93727,7 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							src: videoUrl,
 							controls: true,
 							playsInline: true,
-							className: "h-full w-full object-contain bg-black"
+							className: `h-full w-full object-contain bg-black ${isHdMemory(memory) ? HD_VIDEO_FILTER_CLASS : ""}`
 						}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
 							!isVideo && hdImageUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
 								src: hdImageUrl,
@@ -96826,7 +97154,7 @@ function App() {
 		} catch {}
 	}, [isDark]);
 	import_react.useEffect(() => {
-		document.title = appMode === "admin" && isAuthorizedAdmin ? "Jam & Junnel — Admin Console" : "Jam & Junnel — Memories Archive";
+		document.title = appMode === "admin" && isAuthorizedAdmin ? "Jamaica & Junnel — Admin Console" : "Jamaica & Junnel — Memories Archive";
 	}, [appMode, isAuthorizedAdmin]);
 	import_react.useEffect(() => {
 		try {
@@ -97126,9 +97454,22 @@ function App() {
 		recordAudit("Updated holiday greeting", updated.greeting, "access");
 		showToast("Published holiday greeting to the main page.");
 	};
-	const handleCreatePrivateMemory = async (mem, thumbDataUrl) => {
+	const handleCreatePrivateMemory = async (mem, thumbDataUrl, mediaBlob) => {
 		if (!authUser?.uid || isAuthorizedAdmin) return;
-		await saveUserPrivateMemory(authUser.uid, mem, thumbDataUrl);
+		let chunkCount = 0;
+		let hasCloudVideoChunks = false;
+		if (mediaBlob && mediaBlob.size <= 4194304) try {
+			chunkCount = await saveUserPrivateVideoChunks(authUser.uid, mem.id, mediaBlob, mem.mimeType);
+			hasCloudVideoChunks = chunkCount > 0;
+		} catch {
+			const kindLabel = mem.mediaType === "video" ? "video clip" : "HD photo";
+			showToast(`Could not sync ${kindLabel} for "${mem.title}". Preview image will still save.`);
+		}
+		await saveUserPrivateMemory(authUser.uid, {
+			...mem,
+			hasCloudVideoChunks,
+			cloudVideoChunkCount: chunkCount
+		}, thumbDataUrl);
 		showToast(`Added "${mem.title}" to your Gallery (visible only to you).`);
 	};
 	const handleTogglePrivateFavorite = async (mem) => {
@@ -97142,7 +97483,8 @@ function App() {
 	const handleDeletePrivateMemory = async (memoryId) => {
 		if (!authUser?.uid || isAuthorizedAdmin) return;
 		try {
-			await deleteUserPrivateMemory(authUser.uid, memoryId);
+			const target = privateMemories.find((m) => m.id === memoryId);
+			await deleteUserPrivateMemory(authUser.uid, memoryId, target?.cloudVideoChunkCount || 0);
 			deleteLocalMedia(memoryId);
 			showToast("Deleted private memory.");
 		} catch {
@@ -97434,7 +97776,7 @@ function App() {
 		}
 	};
 	const handleExportCsv = () => {
-		downloadBlob(memoriesToCsv(memories, albums), `jam-junnel-analytics-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv`, "text/csv;charset=utf-8;");
+		downloadBlob(memoriesToCsv(memories, albums), `jamaica-junnel-analytics-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.csv`, "text/csv;charset=utf-8;");
 		const log = {
 			id: makeId("log"),
 			action: "export",
@@ -97450,7 +97792,7 @@ function App() {
 	};
 	const handleExportJson = () => {
 		const payload = buildArchiveExport(memories, albums, people);
-		downloadBlob(JSON.stringify(payload, null, 2), `jam-junnel-archive-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`, "application/json");
+		downloadBlob(JSON.stringify(payload, null, 2), `jamaica-junnel-archive-${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}.json`, "application/json");
 		const log = {
 			id: makeId("log"),
 			action: "export",

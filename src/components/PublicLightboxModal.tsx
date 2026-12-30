@@ -15,8 +15,9 @@ import {
 } from 'lucide-react';
 import type { Album, Memory } from '../types';
 import { formatShortDate } from '../utils/archive';
+import { HD_VIDEO_FILTER_CLASS, isHdMemory } from '../utils/studio';
 import { loadMediaBlob } from '../lib/mediaVault';
-import { loadPublicVideoUrl } from '../lib/firebase';
+import { loadPublicVideoUrl, loadUserPrivateVideoUrl } from '../lib/firebase';
 import { MemoryMedia } from './MemoryMedia';
 import { SoundtrackPlayer } from './SoundtrackPlayer';
 
@@ -198,11 +199,19 @@ export function PublicLightboxModal({
             return;
           }
           if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-            const cloudUrl = await loadPublicVideoUrl(
-              memory.id,
-              memory.cloudVideoChunkCount || 0,
-              memory.mimeType
-            );
+            const cloudUrl =
+              isPrivateOwned && privateVaultUid
+                ? await loadUserPrivateVideoUrl(
+                    privateVaultUid,
+                    memory.id,
+                    memory.cloudVideoChunkCount || 0,
+                    memory.mimeType
+                  )
+                : await loadPublicVideoUrl(
+                    memory.id,
+                    memory.cloudVideoChunkCount || 0,
+                    memory.mimeType
+                  );
             if (active && cloudUrl) {
               setVideoUrl(cloudUrl);
             }
@@ -223,11 +232,19 @@ export function PublicLightboxModal({
         return;
       }
       if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-        const cloudUrl = await loadPublicVideoUrl(
-          memory.id,
-          memory.cloudVideoChunkCount || 0,
-          memory.mimeType || 'image/jpeg'
-        );
+        const cloudUrl =
+          isPrivateOwned && privateVaultUid
+            ? await loadUserPrivateVideoUrl(
+                privateVaultUid,
+                memory.id,
+                memory.cloudVideoChunkCount || 0,
+                memory.mimeType || 'image/jpeg'
+              )
+            : await loadPublicVideoUrl(
+                memory.id,
+                memory.cloudVideoChunkCount || 0,
+                memory.mimeType || 'image/jpeg'
+              );
         if (active && cloudUrl) {
           setHdImageUrl(cloudUrl);
         }
@@ -240,7 +257,7 @@ export function PublicLightboxModal({
       active = false;
       if (revokeUrl) URL.revokeObjectURL(revokeUrl);
     };
-  }, [memory]);
+  }, [memory, isPrivateOwned, privateVaultUid]);
 
   if (!memory) return null;
 
@@ -312,7 +329,9 @@ export function PublicLightboxModal({
                 src={videoUrl}
                 controls
                 playsInline
-                className="h-full w-full object-contain bg-black"
+                className={`h-full w-full object-contain bg-black ${
+                  isHdMemory(memory) ? HD_VIDEO_FILTER_CLASS : ''
+                }`}
               />
             ) : (
               <>

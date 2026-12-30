@@ -288,12 +288,12 @@ export function PublicArchiveView({
                 setTab('gallery');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              aria-label="Jam & Junnel Memories Archive"
+              aria-label="Jamaica & Junnel Memories Archive"
               className="flex items-center text-left shrink-0"
             >
               <div className="leading-tight">
                 <div className="font-[family-name:var(--font-display)] text-[17px] font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                  Jam &amp; Junnel
+                  Jamaica &amp; Junnel
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
                   Memories Archive
@@ -1114,7 +1114,7 @@ export function PublicArchiveView({
 
       <footer className="border-t border-slate-200/80 py-6 dark:border-slate-800/80">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 text-xs text-slate-500 sm:px-6 lg:px-8 dark:text-slate-400">
-          <span className="font-medium text-slate-700 dark:text-slate-300">Jam &amp; Junnel</span>
+          <span className="font-medium text-slate-700 dark:text-slate-300">Jamaica &amp; Junnel</span>
           <span>Private Memories Archive · Cloud Backup</span>
           <span className="tabular-nums">© 2026</span>
         </div>

@@ -287,9 +287,9 @@ describe('utilities and import/export', () => {
     );
   });
 
-  it('removes legacy Junnel profile and renames Jam to Jam & Junnel', () => {
+  it('removes legacy Junnel profile and renames Jam / Jam & Junnel to Jamaica & Junnel', () => {
     assert.equal(SEED_PEOPLE.length, 1);
-    assert.equal(SEED_PEOPLE[0].name, 'Jam & Junnel');
+    assert.equal(SEED_PEOPLE[0].name, 'Jamaica & Junnel');
 
     const migrated = normalizePeopleArchive([
       {
@@ -311,7 +311,23 @@ describe('utilities and import/export', () => {
     ]);
     assert.equal(migrated.length, 1);
     assert.equal(migrated[0].id, 'person_jam');
-    assert.equal(migrated[0].name, 'Jam & Junnel');
+    assert.equal(migrated[0].name, 'Jamaica & Junnel');
+
+    const migratedPreviousBrand = normalizePeopleArchive([
+      {
+        id: 'person_jam',
+        name: 'Jam & Junnel',
+        relationship: 'Archive Owners',
+        notes: 'Shared profile portrait for Jam & Junnel across the memories archive.',
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      },
+    ]);
+    assert.equal(migratedPreviousBrand[0].name, 'Jamaica & Junnel');
+    assert.equal(
+      migratedPreviousBrand[0].notes,
+      'Shared profile portrait for Jamaica & Junnel across the memories archive.'
+    );
 
     const customRenamed = normalizePeopleArchive([
       {

@@ -13,6 +13,7 @@ import {
 import type { Album, Memory, Person } from '../types';
 import {
   compressImageToDataUrl,
+  enhanceImageFileToHd,
   extractVideoPoster,
   saveMediaBlob,
   saveThumbnail,
@@ -24,6 +25,7 @@ import {
 } from '../lib/locationApi';
 import { makeId, normalizeTags, simpleChecksum } from '../utils/archive';
 import { MAX_CLOUD_VIDEO_BYTES } from '../lib/firebase';
+import { computeHdTargetSize, HD_VIDEO_FILTER_CLASS } from '../utils/studio';
 
 interface UploadModalProps {
   open: boolean;
@@ -31,7 +33,7 @@ interface UploadModalProps {
   people: Person[];
   privateMode?: boolean;
   onClose: () => void;
-  onCreated: (memory: Memory, thumbDataUrl?: string, videoFile?: File) => void | Promise<void>;
+  onCreated: (memory: Memory, thumbDataUrl?: string, mediaBlob?: Blob) => void | Promise<void>;
 }
 
 export function UploadModal({
@@ -55,6 +57,9 @@ export function UploadModal({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hdEnabled, setHdEnabled] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [mediaMeta, setMediaMeta] = useState<{ width: number; height: number; durationSec?: number } | null>(null);
 
   // Location search state
   const [locationResults, setLocationResults] = useState<LocationSuggestion[]>([]);
@@ -78,6 +83,21 @@ export function UploadModal({
 
   // Cache compressed image / extracted video poster frame per selected File
   const previewCacheRef = useRef<{ file: File; dataUrl: string } | null>(null);
+
+  // Live preview URL + real intrinsic media dimensions for attached photo/video
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      setMediaMeta(null);
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    setMediaMeta(null);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
 
   useEffect(() => {
     if (!locationMenuOpen) return;
@@ -309,6 +329,8 @@ export function UploadModal({
     setCaption('');
     setLocation('');
     setTagsText('');
+    setHdEnabled(false);
+    setMediaMeta(null);
     setLocationResults([]);
     setLocationMenuOpen(false);
     setLocationError(null);
@@ -335,64 +357,81 @@ export function UploadModal({
       let height = 1200;
       let durationSec = 0;
       let dataUrl = '';
+      let mimeType = file?.type || 'image/jpeg';
+      let sizeBytes = file?.size || 1250000;
+      let mediaBlobToSync: Blob | undefined;
 
       if (file) {
         if (isVideo) {
-          const poster = await extractVideoPoster(file);
+          const poster = await extractVideoPoster(file, { hdEnabled });
           dataUrl = poster.dataUrl;
           width = poster.width;
           height = poster.height;
           durationSec = poster.durationSec;
-        } else {
-          let img = await compressImageToDataUrl(file, 960, 0.72);
-          if (img.dataUrl.length > 740000) {
-            img = await compressImageToDataUrl(file, 720, 0.62);
+          await saveMediaBlob(id, file);
+          await saveThumbnail(id, dataUrl);
+          if (file.size <= MAX_CLOUD_VIDEO_BYTES) {
+            mediaBlobToSync = file;
           }
-          dataUrl = img.dataUrl;
-          width = img.width;
-          height = img.height;
+        } else {
+          const enhanced = await enhanceImageFileToHd(
+            file,
+            hdEnabled,
+            MAX_CLOUD_VIDEO_BYTES,
+            720000
+          );
+          dataUrl = enhanced.thumbDataUrl;
+          width = enhanced.width;
+          height = enhanced.height;
+          if (hdEnabled && enhanced.hdBlob) {
+            mimeType = 'image/jpeg';
+            sizeBytes = enhanced.hdBlob.size;
+            await saveMediaBlob(id, enhanced.hdBlob);
+            mediaBlobToSync = enhanced.hdBlob;
+          } else {
+            await saveMediaBlob(id, file);
+          }
+          await saveThumbnail(id, dataUrl);
         }
-        await saveMediaBlob(id, file);
-        await saveThumbnail(id, dataUrl);
       }
 
-      const willUploadVideoChunks = Boolean(
-        file && isVideo && !privateMode && file.size <= MAX_CLOUD_VIDEO_BYTES
-      );
+      const willUploadChunks = Boolean(mediaBlobToSync && mediaBlobToSync.size <= MAX_CLOUD_VIDEO_BYTES);
+      const cameraLabel = file && hdEnabled ? (isVideo ? 'HD Video' : 'HD Photo') : undefined;
+      const mergedTags = normalizeTags([
+        ...tagsText.split(','),
+        ...(file && hdEnabled ? ['hd'] : []),
+      ]);
 
       const memory: Memory = {
         id,
         title: title.trim() || file?.name.replace(/\.[^.]+$/, '') || 'Untitled Memory',
         caption: caption.trim(),
         mediaType: isVideo ? 'video' : 'photo',
-        mimeType: file?.type || 'image/jpeg',
+        mimeType,
         capturedAt,
         location: location.trim(),
         mood,
         albumId: privateMode ? null : albumId || null,
-        tags: normalizeTags(tagsText.split(',')),
+        tags: mergedTags,
         personIds: privateMode ? [] : personIds,
         faces: [],
         isFavorite: false,
         durationSec,
-        sizeBytes: file?.size || 1250000,
+        sizeBytes,
         width,
         height,
+        ...(cameraLabel ? { cameraLabel } : {}),
         assetKey: privateMode ? `vault:${id}` : `cloud:${id}`,
         hasCloudThumb: Boolean(dataUrl),
-        hasCloudVideoChunks: willUploadVideoChunks,
+        hasCloudVideoChunks: willUploadChunks,
         cloudVideoChunkCount: 0,
         cloudSynced: false,
-        checksum: simpleChecksum(`${id}:${title}:${file?.size || 0}`),
+        checksum: simpleChecksum(`${id}:${title}:${sizeBytes}:${hdEnabled ? 'hd' : 'sd'}`),
         createdAtMs: Date.now(),
         updatedAtMs: Date.now(),
       };
 
-      await onCreated(
-        memory,
-        dataUrl || undefined,
-        isVideo && file && !privateMode ? file : undefined
-      );
+      await onCreated(memory, dataUrl || undefined, mediaBlobToSync);
       resetForm();
       onClose();
     } catch (err: any) {
@@ -435,37 +474,162 @@ export function UploadModal({
           </button>
         </div>
 
-        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center transition-colors hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900/60 dark:hover:border-[#60A5FA]">
-          <HardDriveUpload className="h-5 w-5 text-slate-400" />
-          <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
-            {file ? file.name : 'Choose a photo or video file'}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Photo or Video Attachment
+            </span>
+            <button
+              type="button"
+              onClick={() => setHdEnabled((prev) => !prev)}
+              aria-pressed={hdEnabled}
+              aria-label={hdEnabled ? 'Turn HD off for attached media' : 'Turn HD on for attached media'}
+              title={
+                hdEnabled
+                  ? 'HD is ON — enhances photo resolution & sharpness, sharpens video poster, and keeps video lossless'
+                  : 'HD is OFF — click to enhance attached photo or video in HD'
+              }
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                hdEnabled
+                  ? 'border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-[#2563EB]/20 dark:text-[#93C5FD]'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 18"
+                fill="none"
+                aria-hidden="true"
+                className="h-4 w-5 shrink-0"
+              >
+                <rect
+                  x="1"
+                  y="1"
+                  width="22"
+                  height="16"
+                  rx="3.5"
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                />
+                <text
+                  x="12"
+                  y="12.2"
+                  textAnchor="middle"
+                  fill="currentColor"
+                  fontSize="8.8"
+                  fontWeight="700"
+                  fontFamily="system-ui, -apple-system, sans-serif"
+                  letterSpacing="0.02em"
+                >
+                  HD
+                </text>
+              </svg>
+              <span>{hdEnabled ? 'HD On' : 'HD Off'}</span>
+            </button>
           </div>
-          <div className="text-xs text-slate-400">
-            {privateMode
-              ? 'Stored privately in your account and displayed only in your Gallery.'
-              : 'Stored securely with automatic preview generation.'}
-          </div>
-          <input
-            type="file"
-            accept="image/*,video/*"
-            className="hidden"
-            onChange={(e) => {
-              const nextFile = e.target.files?.[0] || null;
-              setFile(nextFile);
-              previewCacheRef.current = null;
-              setTitleAiSuggestions([]);
-              setTitleAiError(null);
-              setAiSuggestions([]);
-              setAiError(null);
-            }}
-          />
-        </label>
 
-        {file && file.type.startsWith('video/') && !privateMode && file.size > MAX_CLOUD_VIDEO_BYTES && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-            This video is over 4 MB, so only its poster image will sync to other devices. Trim or compress videos under 4 MB for full cross-device playback.
-          </p>
-        )}
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-5 text-center transition-colors hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900/60 dark:hover:border-[#60A5FA]">
+            <HardDriveUpload className="h-5 w-5 text-slate-400" />
+            <div className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              {file ? file.name : 'Choose a photo or video file'}
+            </div>
+            <div className="text-xs text-slate-400">
+              {hdEnabled
+                ? 'HD active: photos upscale & sharpen up to 2400 px; videos keep original quality with HD clarity.'
+                : privateMode
+                ? 'Stored privately in your account and displayed only in your Gallery.'
+                : 'Stored securely with automatic preview generation.'}
+            </div>
+            <input
+              type="file"
+              accept="image/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                const nextFile = e.target.files?.[0] || null;
+                setFile(nextFile);
+                previewCacheRef.current = null;
+                setTitleAiSuggestions([]);
+                setTitleAiError(null);
+                setAiSuggestions([]);
+                setAiError(null);
+              }}
+            />
+          </label>
+
+          {file && previewUrl && (() => {
+            const isVideoFile = file.type.startsWith('video/');
+            const targetDims =
+              mediaMeta && !isVideoFile
+                ? computeHdTargetSize(mediaMeta.width, mediaMeta.height, hdEnabled)
+                : null;
+            return (
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 dark:border-slate-700">
+                <div className="relative flex max-h-56 items-center justify-center overflow-hidden bg-black">
+                  {isVideoFile ? (
+                    <video
+                      src={previewUrl}
+                      controls
+                      playsInline
+                      onLoadedMetadata={(ev) => {
+                        const v = ev.currentTarget;
+                        if (v.videoWidth && v.videoHeight) {
+                          setMediaMeta({
+                            width: v.videoWidth,
+                            height: v.videoHeight,
+                            durationSec: Math.round(v.duration || 0),
+                          });
+                        }
+                      }}
+                      className={`max-h-56 w-full object-contain bg-black transition-[filter] duration-200 ${
+                        hdEnabled ? HD_VIDEO_FILTER_CLASS : ''
+                      }`}
+                    />
+                  ) : (
+                    <img
+                      src={previewUrl}
+                      alt={file.name}
+                      onLoad={(ev) => {
+                        const im = ev.currentTarget;
+                        if (im.naturalWidth && im.naturalHeight) {
+                          setMediaMeta({
+                            width: im.naturalWidth,
+                            height: im.naturalHeight,
+                          });
+                        }
+                      }}
+                      className={`max-h-56 w-full object-contain bg-black transition-[filter] duration-200 ${
+                        hdEnabled ? HD_VIDEO_FILTER_CLASS : ''
+                      }`}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600 dark:bg-slate-900 dark:text-slate-300 border-t border-slate-200 dark:border-slate-800">
+                  <span className="font-mono tabular-nums truncate">
+                    {mediaMeta
+                      ? isVideoFile
+                        ? `${mediaMeta.width}×${mediaMeta.height} px${mediaMeta.durationSec ? ` · ${mediaMeta.durationSec}s` : ''}`
+                        : targetDims && hdEnabled && (targetDims.width !== mediaMeta.width || targetDims.height !== mediaMeta.height)
+                        ? `${mediaMeta.width}×${mediaMeta.height} → ${targetDims.width}×${targetDims.height} px`
+                        : `${targetDims ? `${targetDims.width}×${targetDims.height}` : `${mediaMeta.width}×${mediaMeta.height}`} px`
+                      : 'Analyzing media…'}
+                  </span>
+                  <span className={hdEnabled ? 'font-medium text-[#1E40AF] dark:text-[#60A5FA]' : 'text-slate-400'}>
+                    {hdEnabled
+                      ? isVideoFile
+                        ? 'HD clarity & lossless video'
+                        : 'HD sharpening & full-res sync'
+                      : 'Standard quality'}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          {file && file.type.startsWith('video/') && file.size > MAX_CLOUD_VIDEO_BYTES && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              This video is over 4 MB, so its {hdEnabled ? 'HD poster image' : 'poster image'} will sync to other devices while the full video plays locally on this device. Trim or compress under 4 MB for full cross-device playback.
+            </p>
+          )}
+        </div>
 
         {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
 
