@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Heart, Sparkles, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Heart, Sparkles, Trash2, Wand2, X } from 'lucide-react';
 import type { Album, Memory, Person } from '../types';
 import { clampFaceBox, formatBytes, formatShortDate, makeId, normalizeTags } from '../utils/archive';
 import { MemoryMedia } from './MemoryMedia';
@@ -11,6 +11,7 @@ interface LightboxModalProps {
   onClose: () => void;
   onUpdate: (id: string, patch: Partial<Memory>) => void;
   onDelete: (id: string) => void;
+  onOpenInStudio?: (memory: Memory) => void;
 }
 
 export function LightboxModal({
@@ -20,6 +21,7 @@ export function LightboxModal({
   onClose,
   onUpdate,
   onDelete,
+  onOpenInStudio,
 }: LightboxModalProps) {
   const [showFaces, setShowFaces] = useState(true);
   const [title, setTitle] = useState(memory?.title || '');
@@ -285,7 +287,20 @@ export function LightboxModal({
               <Trash2 className="h-3.5 w-3.5" />
               Delete
             </button>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenInStudio && memory.mediaType === 'photo' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenInStudio(memory);
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  Edit in Studio
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleAiAnalyze}

@@ -11,6 +11,7 @@ import {
   Lock,
   LogOut,
   Moon,
+  Music2,
   Pencil,
   Search,
   Sun,
@@ -727,6 +728,15 @@ export function PublicArchiveView({
                           {m.isFavorite && (
                             <span className="absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-slate-950/55 text-rose-400 backdrop-blur-sm">
                               <Heart className="h-3.5 w-3.5 fill-rose-400" />
+                            </span>
+                          )}
+                          {m.soundtrack && (
+                            <span
+                              title={`Music: ${m.soundtrack.title} — ${m.soundtrack.artist}`}
+                              className="pointer-events-none absolute left-2.5 bottom-2.5 inline-flex max-w-[75%] items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm"
+                            >
+                              <Music2 className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{m.soundtrack.title}</span>
                             </span>
                           )}
                         </div>

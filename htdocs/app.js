@@ -51940,6 +51940,461 @@ var firebase_applet_config_default = {
 	oAuthClientId: "28420405959-iacg7pr10tl2toca1p7t73ahutpo99ds.apps.googleusercontent.com",
 	recaptchaSiteKey: ""
 };
+// src/utils/studio.ts
+var DEFAULT_ADJUSTMENTS = {
+	preset: "original",
+	brightness: 100,
+	contrast: 100,
+	saturation: 100,
+	warmth: 0,
+	blur: 0,
+	vignette: 0,
+	rotateDeg: 0,
+	flipH: false,
+	flipV: false
+};
+var FILTER_PRESETS = {
+	original: {
+		label: "Original",
+		brightness: 100,
+		contrast: 100,
+		saturation: 100,
+		warmth: 0,
+		vignette: 0
+	},
+	golden: {
+		label: "Golden Hour",
+		brightness: 106,
+		contrast: 106,
+		saturation: 118,
+		warmth: 24,
+		vignette: 18
+	},
+	film: {
+		label: "Film Warm",
+		brightness: 102,
+		contrast: 112,
+		saturation: 92,
+		warmth: 18,
+		vignette: 24
+	},
+	coastal: {
+		label: "Coastal",
+		brightness: 105,
+		contrast: 104,
+		saturation: 114,
+		warmth: -14,
+		vignette: 8
+	},
+	mono: {
+		label: "Monochrome",
+		brightness: 102,
+		contrast: 118,
+		saturation: 0,
+		warmth: 0,
+		vignette: 22
+	},
+	vintage: {
+		label: "Matte Film",
+		brightness: 104,
+		contrast: 90,
+		saturation: 78,
+		warmth: 22,
+		vignette: 28
+	},
+	vivid: {
+		label: "Crisp Vivid",
+		brightness: 104,
+		contrast: 114,
+		saturation: 132,
+		warmth: 4,
+		vignette: 10
+	},
+	soft: {
+		label: "Soft Fade",
+		brightness: 108,
+		contrast: 88,
+		saturation: 88,
+		warmth: 10,
+		vignette: 12
+	}
+};
+var COLLAGE_LAYOUTS = [
+	{
+		id: "single",
+		label: "Single",
+		slots: 1,
+		description: "Full-frame photo editor"
+	},
+	{
+		id: "split-v",
+		label: "Side by Side",
+		slots: 2,
+		description: "2 vertical columns"
+	},
+	{
+		id: "split-h",
+		label: "Top & Bottom",
+		slots: 2,
+		description: "2 horizontal rows"
+	},
+	{
+		id: "polaroid-2",
+		label: "Dual Prints",
+		slots: 2,
+		description: "Overlapping tilted prints"
+	},
+	{
+		id: "grid-3-left",
+		label: "Feature Left",
+		slots: 3,
+		description: "1 tall + 2 stacked"
+	},
+	{
+		id: "magazine-3",
+		label: "Editorial",
+		slots: 3,
+		description: "Hero top + 2 below"
+	},
+	{
+		id: "strip-3",
+		label: "Film Strip",
+		slots: 3,
+		description: "3 equal vertical panels"
+	},
+	{
+		id: "grid-4",
+		label: "2×2 Grid",
+		slots: 4,
+		description: "Balanced 4-photo grid"
+	}
+];
+var ASPECT_RATIO_DIMENSIONS = {
+	"1:1": {
+		width: 1080,
+		height: 1080,
+		label: "1:1 Square"
+	},
+	"4:3": {
+		width: 1200,
+		height: 900,
+		label: "4:3 Landscape"
+	},
+	"4:5": {
+		width: 1080,
+		height: 1350,
+		label: "4:5 Portrait"
+	},
+	"16:9": {
+		width: 1280,
+		height: 720,
+		label: "16:9 Wide"
+	},
+	"9:16": {
+		width: 900,
+		height: 1600,
+		label: "9:16 Story"
+	}
+};
+var ASIA_MUSIC_REGIONS = [
+	"All Asia",
+	"Philippines (OPM / P-Pop)",
+	"Korea (K-Pop)",
+	"Japan (J-Pop)",
+	"Thailand / SEA",
+	"Taiwan / C-Pop"
+];
+function canUseAdminStudio(isAuthorizedAdmin) {
+	return isAuthorizedAdmin === true;
+}
+function assertAdminStudioAccess(isAuthorizedAdmin, action = "use the Creative Studio") {
+	if (!isAuthorizedAdmin) throw new Error(`Only authorized admins can ${action}.`);
+}
+function validateStudioPostPayload(input) {
+	if (!canUseAdminStudio(input.isAuthorizedAdmin)) return {
+		ok: false,
+		error: "Only authorized admins can edit and post from the Studio."
+	};
+	if (!input.hasRenderedImage || input.slotCount <= 0) return {
+		ok: false,
+		error: "Add at least one photo before publishing to the main page."
+	};
+	if (!input.title.trim()) return {
+		ok: false,
+		error: "Enter a title (or use AI Suggest) before publishing."
+	};
+	return { ok: true };
+}
+function getLayoutSlotCount(layoutId) {
+	return COLLAGE_LAYOUTS.find((l) => l.id === layoutId)?.slots ?? 1;
+}
+function getCanvasDimensions(ratio, hdEnabled = false) {
+	const spec = ASPECT_RATIO_DIMENSIONS[ratio] || ASPECT_RATIO_DIMENSIONS["4:3"];
+	const multiplier = hdEnabled ? 2 : 1;
+	return {
+		width: spec.width * multiplier,
+		height: spec.height * multiplier
+	};
+}
+function getHdUploadConfig(hdEnabled) {
+	return hdEnabled ? {
+		maxSide: 2400,
+		quality: .94
+	} : {
+		maxSide: 1280,
+		quality: .85
+	};
+}
+function getHdCameraLabel(slotCount, hdEnabled) {
+	const base = slotCount > 1 ? `Studio Collage (${slotCount} photos)` : "Studio Edit";
+	return hdEnabled ? `${base} · HD` : base;
+}
+function computeCollageRects(layoutId, width, height, gap) {
+	const safeGap = Math.max(0, Math.min(48, Math.round(gap)));
+	const innerW = Math.max(10, width - safeGap * 2);
+	const innerH = Math.max(10, height - safeGap * 2);
+	switch (layoutId) {
+		case "single": return [{
+			x: safeGap,
+			y: safeGap,
+			w: innerW,
+			h: innerH
+		}];
+		case "split-v": {
+			const colW = (innerW - safeGap) / 2;
+			return [{
+				x: safeGap,
+				y: safeGap,
+				w: colW,
+				h: innerH
+			}, {
+				x: safeGap + colW + safeGap,
+				y: safeGap,
+				w: colW,
+				h: innerH
+			}];
+		}
+		case "split-h": {
+			const rowH = (innerH - safeGap) / 2;
+			return [{
+				x: safeGap,
+				y: safeGap,
+				w: innerW,
+				h: rowH
+			}, {
+				x: safeGap,
+				y: safeGap + rowH + safeGap,
+				w: innerW,
+				h: rowH
+			}];
+		}
+		case "polaroid-2": {
+			const cardW = width * .56;
+			const cardH = height * .66;
+			return [{
+				x: width * .08,
+				y: height * .14,
+				w: cardW,
+				h: cardH,
+				rotationDeg: -4.5,
+				polaroidFrame: true
+			}, {
+				x: width * .36,
+				y: height * .2,
+				w: cardW,
+				h: cardH,
+				rotationDeg: 4,
+				polaroidFrame: true
+			}];
+		}
+		case "grid-3-left": {
+			const leftW = (innerW - safeGap) * .58;
+			const rightW = innerW - safeGap - leftW;
+			const rightH = (innerH - safeGap) / 2;
+			return [
+				{
+					x: safeGap,
+					y: safeGap,
+					w: leftW,
+					h: innerH
+				},
+				{
+					x: safeGap + leftW + safeGap,
+					y: safeGap,
+					w: rightW,
+					h: rightH
+				},
+				{
+					x: safeGap + leftW + safeGap,
+					y: safeGap + rightH + safeGap,
+					w: rightW,
+					h: rightH
+				}
+			];
+		}
+		case "magazine-3": {
+			const topH = (innerH - safeGap) * .6;
+			const botH = innerH - safeGap - topH;
+			const halfW = (innerW - safeGap) / 2;
+			return [
+				{
+					x: safeGap,
+					y: safeGap,
+					w: innerW,
+					h: topH
+				},
+				{
+					x: safeGap,
+					y: safeGap + topH + safeGap,
+					w: halfW,
+					h: botH
+				},
+				{
+					x: safeGap + halfW + safeGap,
+					y: safeGap + topH + safeGap,
+					w: halfW,
+					h: botH
+				}
+			];
+		}
+		case "strip-3": {
+			const colW = (innerW - safeGap * 2) / 3;
+			return [
+				{
+					x: safeGap,
+					y: safeGap,
+					w: colW,
+					h: innerH
+				},
+				{
+					x: safeGap + colW + safeGap,
+					y: safeGap,
+					w: colW,
+					h: innerH
+				},
+				{
+					x: safeGap + (colW + safeGap) * 2,
+					y: safeGap,
+					w: colW,
+					h: innerH
+				}
+			];
+		}
+		case "grid-4": {
+			const colW = (innerW - safeGap) / 2;
+			const rowH = (innerH - safeGap) / 2;
+			return [
+				{
+					x: safeGap,
+					y: safeGap,
+					w: colW,
+					h: rowH
+				},
+				{
+					x: safeGap + colW + safeGap,
+					y: safeGap,
+					w: colW,
+					h: rowH
+				},
+				{
+					x: safeGap,
+					y: safeGap + rowH + safeGap,
+					w: colW,
+					h: rowH
+				},
+				{
+					x: safeGap + colW + safeGap,
+					y: safeGap + rowH + safeGap,
+					w: colW,
+					h: rowH
+				}
+			];
+		}
+		default: return [{
+			x: safeGap,
+			y: safeGap,
+			w: innerW,
+			h: innerH
+		}];
+	}
+}
+function buildCssFilterString(adj, hdEnabled = false) {
+	const contrastBoost = hdEnabled ? 3 : 0;
+	const satBoost = hdEnabled ? 4 : 0;
+	const b = Math.max(20, Math.min(200, adj.brightness));
+	const c = Math.max(20, Math.min(200, adj.contrast + contrastBoost));
+	const s = Math.max(0, Math.min(240, adj.saturation + satBoost));
+	const sepia = adj.warmth > 0 ? Math.min(60, adj.warmth * .9) : 0;
+	const hueRotate = adj.warmth < 0 ? Math.max(-25, adj.warmth * .45) : 0;
+	const parts = [
+		`brightness(${b}%)`,
+		`contrast(${c}%)`,
+		`saturate(${s}%)`
+	];
+	if (sepia > .5) parts.push(`sepia(${sepia.toFixed(1)}%)`);
+	if (Math.abs(hueRotate) > .5) parts.push(`hue-rotate(${hueRotate.toFixed(1)}deg)`);
+	if (adj.blur > .05) parts.push(`blur(${Math.min(12, adj.blur).toFixed(1)}px)`);
+	return parts.join(" ");
+}
+/**
+* Pure 3x3 unsharp-mask edge sharpening pass over an RGBA pixel buffer.
+* Returns a new Uint8ClampedArray with sharpened RGB channels and untouched alpha.
+*/
+function computeUnsharpMask(pixels, width, height, amount = .35) {
+	const out = new Uint8ClampedArray(pixels);
+	if (amount <= 0 || width < 3 || height < 3 || pixels.length < width * height * 4) return out;
+	const strength = Math.min(2, amount);
+	const rowStride = width * 4;
+	for (let y = 1; y < height - 1; y++) {
+		const rowOff = y * rowStride;
+		for (let x = 1; x < width - 1; x++) {
+			const i = rowOff + x * 4;
+			const top = i - rowStride;
+			const bot = i + rowStride;
+			for (let ch = 0; ch < 3; ch++) {
+				const center = pixels[i + ch];
+				const sharpened = center + strength * (center - (pixels[top + ch - 4] + 2 * pixels[top + ch] + pixels[top + ch + 4] + 2 * pixels[i + ch - 4] + 4 * center + 2 * pixels[i + ch + 4] + pixels[bot + ch - 4] + 2 * pixels[bot + ch] + pixels[bot + ch + 4]) / 16);
+				out[i + ch] = sharpened < 0 ? 0 : sharpened > 255 ? 255 : Math.round(sharpened);
+			}
+			out[i + 3] = pixels[i + 3];
+		}
+	}
+	return out;
+}
+function isSafeHttpUrl(url) {
+	if (typeof url !== "string") return false;
+	const trimmed = url.trim();
+	if (!trimmed || trimmed.length > 1e3) return false;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+function sanitizeSoundtrack(track) {
+	if (!track || typeof track !== "object") return null;
+	const title = typeof track.title === "string" ? track.title.trim().slice(0, 140) : "";
+	const artist = typeof track.artist === "string" ? track.artist.trim().slice(0, 140) : "";
+	if (!title || !artist) return null;
+	const volume = typeof track.volume === "number" && Number.isFinite(track.volume) ? Math.max(0, Math.min(1, Number(track.volume.toFixed(2)))) : .75;
+	const startSec = typeof track.startSec === "number" && Number.isFinite(track.startSec) ? Math.max(0, Math.min(28, Math.round(track.startSec))) : 0;
+	const displayStyle = track.displayStyle === "minimal" || track.displayStyle === "ambient" ? track.displayStyle : "card";
+	return {
+		title,
+		artist,
+		...typeof track.region === "string" && track.region.trim() ? { region: track.region.trim().slice(0, 80) } : {},
+		...typeof track.vibe === "string" && track.vibe.trim() ? { vibe: track.vibe.trim().slice(0, 220) } : {},
+		...isSafeHttpUrl(track.previewUrl) ? { previewUrl: track.previewUrl.trim() } : {},
+		...isSafeHttpUrl(track.artworkUrl) ? { artworkUrl: track.artworkUrl.trim() } : {},
+		...isSafeHttpUrl(track.trackViewUrl) ? { trackViewUrl: track.trackViewUrl.trim() } : {},
+		...isSafeHttpUrl(track.sourceUrl) ? { sourceUrl: track.sourceUrl.trim() } : {},
+		volume,
+		startSec,
+		loop: track.loop !== false,
+		displayStyle
+	};
+}
 var VIDEO_CHUNK_RAW_BYTES = 368640;
 var PRIMARY_OWNER_EMAIL = "junnelentoma@gmail.com";
 var BOOTSTRAPPED_ADMIN_EMAILS = ["junnelentoma@gmail.com", "entoma.junnel25@gmail.com"];
@@ -52234,6 +52689,7 @@ async function loadPublicPersonAvatar(id, version) {
 	}
 }
 function sanitizeMemoryForFirestore(m) {
+	const cleanSoundtrack = sanitizeSoundtrack(m.soundtrack);
 	return {
 		id: m.id,
 		title: m.title.slice(0, 200),
@@ -52263,6 +52719,7 @@ function sanitizeMemoryForFirestore(m) {
 		hasCloudVideoChunks: Boolean(m.hasCloudVideoChunks),
 		cloudVideoChunkCount: Math.max(0, Number.isFinite(m.cloudVideoChunkCount) ? Number(m.cloudVideoChunkCount) : 0),
 		checksum: (m.checksum || "").slice(0, 128),
+		...cleanSoundtrack ? { soundtrack: cleanSoundtrack } : {},
 		createdAtMs: Number.isFinite(m.createdAtMs) ? m.createdAtMs : Date.now(),
 		updatedAtMs: Number.isFinite(m.updatedAtMs) ? m.updatedAtMs : Date.now()
 	};
@@ -52975,6 +53432,30 @@ var ArrowDown = createLucideIcon("arrow-down", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var ArrowLeftRight = createLucideIcon("arrow-left-right", [
+	["path", {
+		d: "M8 3 4 7l4 4",
+		key: "9rb6wj"
+	}],
+	["path", {
+		d: "M4 7h16",
+		key: "6tx8e3"
+	}],
+	["path", {
+		d: "m16 21 4-4-4-4",
+		key: "siv7j2"
+	}],
+	["path", {
+		d: "M20 17H4",
+		key: "h6l3hr"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var ArrowLeft = createLucideIcon("arrow-left", [["path", {
 	d: "m12 19-7-7 7-7",
 	key: "1l729n"
@@ -53400,6 +53881,70 @@ var Film = createLucideIcon("film", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var FlipHorizontal2 = createLucideIcon("flip-horizontal-2", [
+	["path", {
+		d: "m3 7 5 5-5 5V7",
+		key: "couhi7"
+	}],
+	["path", {
+		d: "m21 7-5 5 5 5V7",
+		key: "6ouia7"
+	}],
+	["path", {
+		d: "M12 20v2",
+		key: "1lh1kg"
+	}],
+	["path", {
+		d: "M12 14v2",
+		key: "8jcxud"
+	}],
+	["path", {
+		d: "M12 8v2",
+		key: "1woqiv"
+	}],
+	["path", {
+		d: "M12 2v2",
+		key: "tus03m"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var FlipVertical2 = createLucideIcon("flip-vertical-2", [
+	["path", {
+		d: "m17 3-5 5-5-5h10",
+		key: "1ftt6x"
+	}],
+	["path", {
+		d: "m17 21-5-5-5 5h10",
+		key: "1m0wmu"
+	}],
+	["path", {
+		d: "M4 12H2",
+		key: "rhcxmi"
+	}],
+	["path", {
+		d: "M10 12H8",
+		key: "s88cx1"
+	}],
+	["path", {
+		d: "M16 12h-2",
+		key: "10asgb"
+	}],
+	["path", {
+		d: "M22 12h-2",
+		key: "14jgyd"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var FolderKanban = createLucideIcon("folder-kanban", [
 	["path", {
 		d: "M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z",
@@ -53646,6 +54191,46 @@ var LayoutDashboard = createLucideIcon("layout-dashboard", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var LayoutGrid = createLucideIcon("layout-grid", [
+	["rect", {
+		width: "7",
+		height: "7",
+		x: "3",
+		y: "3",
+		rx: "1",
+		key: "1g98yp"
+	}],
+	["rect", {
+		width: "7",
+		height: "7",
+		x: "14",
+		y: "3",
+		rx: "1",
+		key: "6d4xhi"
+	}],
+	["rect", {
+		width: "7",
+		height: "7",
+		x: "14",
+		y: "14",
+		rx: "1",
+		key: "nxv5o0"
+	}],
+	["rect", {
+		width: "7",
+		height: "7",
+		x: "3",
+		y: "14",
+		rx: "1",
+		key: "1bb6yr"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var List = createLucideIcon("list", [
 	["path", {
 		d: "M3 5h.01",
@@ -53867,6 +54452,42 @@ var Moon = createLucideIcon("moon", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Music2 = createLucideIcon("music-2", [["circle", {
+	cx: "8",
+	cy: "18",
+	r: "4",
+	key: "1fc0mg"
+}], ["path", {
+	d: "M12 18V2l7 4",
+	key: "g04rme"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Pause = createLucideIcon("pause", [["rect", {
+	x: "14",
+	y: "3",
+	width: "5",
+	height: "18",
+	rx: "1",
+	key: "kaeet6"
+}], ["rect", {
+	x: "5",
+	y: "3",
+	width: "5",
+	height: "18",
+	rx: "1",
+	key: "1wsw3u"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var PenLine = createLucideIcon("pen-line", [["path", {
 	d: "M13 21h8",
 	key: "1jsn5i"
@@ -53893,12 +54514,35 @@ var Pencil = createLucideIcon("pencil", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Play = createLucideIcon("play", [["path", {
+	d: "M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z",
+	key: "10ikf1"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Plus = createLucideIcon("plus", [["path", {
 	d: "M5 12h14",
 	key: "1ays0h"
 }], ["path", {
 	d: "M12 5v14",
 	key: "s699le"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Redo2 = createLucideIcon("redo-2", [["path", {
+	d: "m15 14 5-5-5-5",
+	key: "12vg1m"
+}], ["path", {
+	d: "M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13",
+	key: "6uklza"
 }]]);
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -53943,6 +54587,19 @@ var RotateCcw = createLucideIcon("rotate-ccw", [["path", {
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var RotateCw = createLucideIcon("rotate-cw", [["path", {
+	d: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8",
+	key: "1p45f6"
+}], ["path", {
+	d: "M21 3v5h-5",
+	key: "1q7to0"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Save = createLucideIcon("save", [
 	["path", {
 		d: "M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z",
@@ -53971,6 +54628,19 @@ var Search = createLucideIcon("search", [["path", {
 	cy: "11",
 	r: "8",
 	key: "4ej97u"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Send = createLucideIcon("send", [["path", {
+	d: "M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z",
+	key: "1ffxy3"
+}], ["path", {
+	d: "m21.854 2.147-10.94 10.939",
+	key: "12cjpa"
 }]]);
 /**
 * @license lucide-react v0.546.0 - ISC
@@ -54025,6 +54695,50 @@ var ShieldCheck = createLucideIcon("shield-check", [["path", {
 	d: "m9 12 2 2 4-4",
 	key: "dzmm74"
 }]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var SlidersVertical = createLucideIcon("sliders-vertical", [
+	["path", {
+		d: "M10 8h4",
+		key: "1sr2af"
+	}],
+	["path", {
+		d: "M12 21v-9",
+		key: "17s77i"
+	}],
+	["path", {
+		d: "M12 8V3",
+		key: "13r4qs"
+	}],
+	["path", {
+		d: "M17 16h4",
+		key: "h1uq16"
+	}],
+	["path", {
+		d: "M19 12V3",
+		key: "o1uvq1"
+	}],
+	["path", {
+		d: "M19 21v-5",
+		key: "qua636"
+	}],
+	["path", {
+		d: "M3 14h4",
+		key: "bcjad9"
+	}],
+	["path", {
+		d: "M5 10V3",
+		key: "cb8scm"
+	}],
+	["path", {
+		d: "M5 21v-7",
+		key: "1w1uti"
+	}]
+]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -54222,6 +54936,39 @@ var TriangleAlert = createLucideIcon("triangle-alert", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Type = createLucideIcon("type", [
+	["path", {
+		d: "M12 4v16",
+		key: "1654pz"
+	}],
+	["path", {
+		d: "M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2",
+		key: "e0r10z"
+	}],
+	["path", {
+		d: "M9 20h6",
+		key: "s66wpe"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Undo2 = createLucideIcon("undo-2", [["path", {
+	d: "M9 14 4 9l5-5",
+	key: "102s5s"
+}], ["path", {
+	d: "M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11",
+	key: "f3b9sd"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Upload = createLucideIcon("upload", [
 	["path", {
 		d: "M12 3v12",
@@ -54292,6 +55039,92 @@ var Users = createLucideIcon("users", [
 		cy: "7",
 		r: "4",
 		key: "nufk8"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Volume2 = createLucideIcon("volume-2", [
+	["path", {
+		d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+		key: "uqj9uw"
+	}],
+	["path", {
+		d: "M16 9a5 5 0 0 1 0 6",
+		key: "1q6k2b"
+	}],
+	["path", {
+		d: "M19.364 18.364a9 9 0 0 0 0-12.728",
+		key: "ijwkga"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var VolumeX = createLucideIcon("volume-x", [
+	["path", {
+		d: "M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z",
+		key: "uqj9uw"
+	}],
+	["line", {
+		x1: "22",
+		x2: "16",
+		y1: "9",
+		y2: "15",
+		key: "1ewh16"
+	}],
+	["line", {
+		x1: "16",
+		x2: "22",
+		y1: "9",
+		y2: "15",
+		key: "5ykzw1"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var WandSparkles = createLucideIcon("wand-sparkles", [
+	["path", {
+		d: "m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72",
+		key: "ul74o6"
+	}],
+	["path", {
+		d: "m14 7 3 3",
+		key: "1r5n42"
+	}],
+	["path", {
+		d: "M5 6v4",
+		key: "ilb8ba"
+	}],
+	["path", {
+		d: "M19 14v4",
+		key: "blhpug"
+	}],
+	["path", {
+		d: "M10 2v2",
+		key: "7u0qdc"
+	}],
+	["path", {
+		d: "M7 8H3",
+		key: "zfb6yr"
+	}],
+	["path", {
+		d: "M21 16h-4",
+		key: "1cnmox"
+	}],
+	["path", {
+		d: "M11 3H9",
+		key: "1obp7u"
 	}]
 ]);
 /**
@@ -54397,6 +55230,11 @@ var NAV_ITEMS = [
 		id: "dashboard",
 		label: "Overview",
 		icon: LayoutDashboard
+	},
+	{
+		id: "studio",
+		label: "Creative Studio",
+		icon: WandSparkles
 	},
 	{
 		id: "memories",
@@ -54572,6 +55410,10 @@ var VIEW_LABELS = {
 	dashboard: {
 		short: "Overview",
 		full: "Overview & Analytics"
+	},
+	studio: {
+		short: "Studio",
+		full: "Creative Studio"
 	},
 	memories: {
 		short: "Memories",
@@ -88774,6 +89616,12 @@ function CommandPalette({ open, onClose, memories, isDark, onNavigate, onToggleT
 			run: () => onNavigate("dashboard")
 		},
 		{
+			id: "nav_studio",
+			label: "Open Creative Studio (Collage & Music)",
+			icon: WandSparkles,
+			run: () => onNavigate("studio")
+		},
+		{
 			id: "nav_mem",
 			label: "Go to Memories Library",
 			icon: Images,
@@ -88897,7 +89745,7 @@ function CommandPalette({ open, onClose, memories, isDark, onNavigate, onToggleT
 	});
 }
 // src/components/LightboxModal.tsx
-function LightboxModal({ memory, albums, people, onClose, onUpdate, onDelete }) {
+function LightboxModal({ memory, albums, people, onClose, onUpdate, onDelete, onOpenInStudio }) {
 	const [showFaces, setShowFaces] = import_react.useState(true);
 	const [title, setTitle] = import_react.useState(memory?.title || "");
 	const [caption, setCaption] = import_react.useState(memory?.caption || "");
@@ -89130,19 +89978,31 @@ function LightboxModal({ memory, albums, people, onClose, onUpdate, onDelete }) 
 							className: "inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/15",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3.5 w-3.5" }), "Delete"]
 						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "flex items-center gap-2",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-								type: "button",
-								onClick: handleAiAnalyze,
-								disabled: scanning,
-								className: "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
-								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3.5 w-3.5" }), scanning ? "Scanning…" : "AI Scan"]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-								type: "button",
-								onClick: handleSave,
-								className: "rounded-lg bg-[#1E40AF] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]",
-								children: "Save Changes"
-							})]
+							className: "flex flex-wrap items-center gap-2",
+							children: [
+								onOpenInStudio && memory.mediaType === "photo" && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									onClick: () => {
+										onOpenInStudio(memory);
+										onClose();
+									},
+									className: "inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(WandSparkles, { className: "h-3.5 w-3.5" }), "Edit in Studio"]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+									type: "button",
+									onClick: handleAiAnalyze,
+									disabled: scanning,
+									className: "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3.5 w-3.5" }), scanning ? "Scanning…" : "AI Scan"]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+									type: "button",
+									onClick: handleSave,
+									className: "rounded-lg bg-[#1E40AF] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]",
+									children: "Save Changes"
+								})
+							]
 						})]
 					})
 				]
@@ -89276,9 +90136,13 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 	const [selectedCoords, setSelectedCoords] = import_react.useState(null);
 	const skipNextSearchRef = import_react.useRef(false);
 	const locationBoxRef = import_react.useRef(null);
+	const [titleAiBusy, setTitleAiBusy] = import_react.useState(false);
+	const [titleAiError, setTitleAiError] = import_react.useState(null);
+	const [titleAiSuggestions, setTitleAiSuggestions] = import_react.useState([]);
 	const [aiBusy, setAiBusy] = import_react.useState(false);
 	const [aiError, setAiError] = import_react.useState(null);
 	const [aiSuggestions, setAiSuggestions] = import_react.useState([]);
+	const previewCacheRef = import_react.useRef(null);
 	import_react.useEffect(() => {
 		if (!locationMenuOpen) return;
 		const onPointerDown = (e) => {
@@ -89384,16 +90248,60 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 			maximumAge: 6e4
 		});
 	};
+	const getMediaPreviewDataUrl = async () => {
+		if (!file) return void 0;
+		if (previewCacheRef.current?.file === file) return previewCacheRef.current.dataUrl;
+		try {
+			let dataUrl;
+			if (file.type.startsWith("image/")) dataUrl = (await compressImageToDataUrl(file, 512, .65)).dataUrl;
+			else if (file.type.startsWith("video/")) dataUrl = (await extractVideoPoster(file)).dataUrl;
+			if (dataUrl) previewCacheRef.current = {
+				file,
+				dataUrl
+			};
+			return dataUrl;
+		} catch {
+			return;
+		}
+	};
+	const handleSuggestTitles = async () => {
+		setTitleAiBusy(true);
+		setTitleAiError(null);
+		try {
+			const imageDataUrl = await getMediaPreviewDataUrl();
+			const res = await fetch("/api/ai/suggest-titles", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					imageDataUrl,
+					fileName: file?.name,
+					mediaType: file?.type.startsWith("video/") ? "video" : "photo",
+					location,
+					mood,
+					tags: tagsText,
+					capturedAt,
+					existingTitle: title,
+					caption,
+					avoidTitles: titleAiSuggestions
+				})
+			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI title suggestions require the app server with Gemini configured.");
+			const data = await res.json();
+			if (!res.ok) throw new Error(data.error || "Could not generate title suggestions right now.");
+			const items = Array.isArray(data.suggestions) ? data.suggestions.filter((s) => typeof s === "string" && s.trim().length > 0) : [];
+			if (items.length === 0) throw new Error("No title suggestions returned. Please try again.");
+			setTitleAiSuggestions(items);
+		} catch (err) {
+			setTitleAiError(err?.message || "Could not generate title suggestions right now.");
+		} finally {
+			setTitleAiBusy(false);
+		}
+	};
 	const handleSuggestCaptions = async () => {
 		setAiBusy(true);
 		setAiError(null);
 		try {
-			let imageDataUrl;
-			if (file && file.type.startsWith("image/")) try {
-				imageDataUrl = (await compressImageToDataUrl(file, 512, .65)).dataUrl;
-			} catch {
-				imageDataUrl = void 0;
-			}
+			const imageDataUrl = await getMediaPreviewDataUrl();
 			const res = await fetch("/api/ai/suggest-captions", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -89430,6 +90338,9 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 		setLocationMenuOpen(false);
 		setLocationError(null);
 		setSelectedCoords(null);
+		previewCacheRef.current = null;
+		setTitleAiSuggestions([]);
+		setTitleAiError(null);
 		setAiSuggestions([]);
 		setAiError(null);
 	};
@@ -89544,7 +90455,15 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 							type: "file",
 							accept: "image/*,video/*",
 							className: "hidden",
-							onChange: (e) => setFile(e.target.files?.[0] || null)
+							onChange: (e) => {
+								const nextFile = e.target.files?.[0] || null;
+								setFile(nextFile);
+								previewCacheRef.current = null;
+								setTitleAiSuggestions([]);
+								setTitleAiError(null);
+								setAiSuggestions([]);
+								setAiError(null);
+							}
 						})
 					]
 				}),
@@ -89560,17 +90479,71 @@ function UploadModal({ open, albums, people, privateMode = false, onClose, onCre
 					className: "grid grid-cols-1 sm:grid-cols-2 gap-3",
 					children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "sm:col-span-2",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
-								className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
-								children: "Title"
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
-								type: "text",
-								value: title,
-								onChange: (e) => setTitle(e.target.value),
-								placeholder: "e.g., Late Afternoon Harbor Walk",
-								className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
-							})]
+							className: "sm:col-span-2 space-y-2",
+							children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "flex items-center justify-between gap-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+										htmlFor: "memory-title-input",
+										className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+										children: "Title"
+									}), !privateMode && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: handleSuggestTitles,
+										disabled: titleAiBusy,
+										className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD] dark:hover:bg-blue-500/20",
+										children: [titleAiBusy ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: titleAiBusy ? "Generating…" : "Suggest with AI" })]
+									})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+									id: "memory-title-input",
+									type: "text",
+									value: title,
+									onChange: (e) => setTitle(e.target.value),
+									placeholder: "e.g., Late Afternoon Harbor Walk",
+									className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+								}),
+								!privateMode && titleAiError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+									children: titleAiError
+								}),
+								!privateMode && titleAiSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-700/80 dark:bg-slate-900/60",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between gap-2 px-1",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "text-[11px] font-medium text-slate-500 dark:text-slate-400",
+											children: file ? `Inspired by your ${file.type.startsWith("video/") ? "video" : "photo"} — tap to use` : "Tap a title to use it"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center gap-2",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: handleSuggestTitles,
+												disabled: titleAiBusy,
+												className: "inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `h-3 w-3 ${titleAiBusy ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "More" })]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												"aria-label": "Hide title suggestions",
+												onClick: () => setTitleAiSuggestions([]),
+												className: "text-slate-400 hover:text-slate-600 dark:hover:text-slate-200",
+												children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-3.5 w-3.5" })
+											})]
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "flex flex-wrap gap-1.5",
+										children: titleAiSuggestions.map((suggestion, idx) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => {
+												setTitle(suggestion);
+												setTitleAiSuggestions([]);
+											},
+											className: "rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:border-[#1E40AF] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-[#60A5FA] dark:hover:bg-blue-500/10",
+											children: suggestion
+										}, `${idx}-${suggestion.slice(0, 12)}`))
+									})]
+								})
+							]
 						}),
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
 							className: "block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1",
@@ -91677,6 +92650,14 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 												m.isFavorite && /* @__PURE__ */ import_jsx_runtime.jsx("span", {
 													className: "absolute top-2.5 right-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-slate-950/55 text-rose-400 backdrop-blur-sm",
 													children: /* @__PURE__ */ import_jsx_runtime.jsx(Heart, { className: "h-3.5 w-3.5 fill-rose-400" })
+												}),
+												m.soundtrack && /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													title: `Music: ${m.soundtrack.title} — ${m.soundtrack.artist}`,
+													className: "pointer-events-none absolute left-2.5 bottom-2.5 inline-flex max-w-[75%] items-center gap-1 rounded bg-slate-950/75 px-1.5 py-0.5 text-[10.5px] font-medium text-white backdrop-blur-sm",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx(Music2, { className: "h-3 w-3 shrink-0" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+														className: "truncate",
+														children: m.soundtrack.title
+													})]
 												})
 											]
 										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -92041,6 +93022,184 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 		]
 	});
 }
+// src/components/SoundtrackPlayer.tsx
+function SoundtrackPlayer({ soundtrack, compact = false, darkSurface = false }) {
+	const audioRef = import_react.useRef(null);
+	const [playing, setPlaying] = import_react.useState(false);
+	const [muted, setMuted] = import_react.useState(false);
+	const [progress, setProgress] = import_react.useState(0);
+	const [duration, setDuration] = import_react.useState(30);
+	const [playError, setPlayError] = import_react.useState(null);
+	const canPlay = Boolean(soundtrack.previewUrl);
+	const startSec = Math.max(0, Math.min(28, soundtrack.startSec ?? 0));
+	const targetVolume = Math.max(0, Math.min(1, soundtrack.volume ?? .75));
+	import_react.useEffect(() => {
+		const audio = audioRef.current;
+		setPlaying(false);
+		setProgress(0);
+		setPlayError(null);
+		if (audio) {
+			audio.pause();
+			audio.currentTime = startSec;
+			audio.volume = muted ? 0 : targetVolume;
+			audio.loop = soundtrack.loop !== false;
+		}
+	}, [
+		soundtrack.previewUrl,
+		soundtrack.title,
+		startSec,
+		soundtrack.loop,
+		muted,
+		targetVolume
+	]);
+	import_react.useEffect(() => {
+		const audio = audioRef.current;
+		if (audio) audio.volume = muted ? 0 : targetVolume;
+	}, [muted, targetVolume]);
+	import_react.useEffect(() => {
+		return () => {
+			audioRef.current?.pause();
+		};
+	}, []);
+	const togglePlay = async () => {
+		const audio = audioRef.current;
+		if (!audio || !canPlay) return;
+		setPlayError(null);
+		if (playing) {
+			audio.pause();
+			setPlaying(false);
+			return;
+		}
+		try {
+			if (audio.currentTime < startSec || audio.currentTime >= (audio.duration || 30) - .2) audio.currentTime = startSec;
+			await audio.play();
+			setPlaying(true);
+		} catch {
+			setPlaying(false);
+			setPlayError("Tap play again to listen to this track preview.");
+		}
+	};
+	const handleScrub = (nextSec) => {
+		const audio = audioRef.current;
+		if (!audio) return;
+		audio.currentTime = nextSec;
+		setProgress(nextSec);
+	};
+	const pct = duration > 0 ? Math.min(100, Math.max(0, progress / duration * 100)) : 0;
+	const containerCls = darkSurface ? "border-white/15 bg-white/10 text-white" : "border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700/80 dark:bg-slate-900/70 dark:text-slate-100";
+	const mutedTextCls = darkSurface ? "text-slate-300" : "text-slate-500 dark:text-slate-400";
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: `rounded-xl border ${compact ? "p-2.5" : "p-3"} ${containerCls}`,
+		children: [
+			canPlay && /* @__PURE__ */ import_jsx_runtime.jsx("audio", {
+				ref: audioRef,
+				src: soundtrack.previewUrl,
+				preload: "none",
+				loop: soundtrack.loop !== false,
+				onLoadedMetadata: (e) => {
+					const d = e.currentTarget.duration;
+					if (Number.isFinite(d) && d > 0) setDuration(d);
+					if (startSec > 0 && e.currentTarget.currentTime < startSec) e.currentTarget.currentTime = startSec;
+				},
+				onTimeUpdate: (e) => setProgress(e.currentTarget.currentTime),
+				onEnded: () => setPlaying(false),
+				onPause: () => setPlaying(false)
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex items-center gap-3",
+				children: [
+					/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "relative h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-slate-200 dark:bg-slate-800 flex items-center justify-center",
+						children: soundtrack.artworkUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
+							src: soundtrack.artworkUrl,
+							alt: `${soundtrack.title} cover art`,
+							referrerPolicy: "no-referrer",
+							className: "h-full w-full object-cover"
+						}) : /* @__PURE__ */ import_jsx_runtime.jsx(Music2, { className: `h-4 w-4 ${mutedTextCls}` })
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "min-w-0 flex-1",
+						children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "truncate text-xs font-semibold leading-snug",
+								children: soundtrack.title
+							}),
+							/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: `truncate text-[11px] leading-snug ${mutedTextCls}`,
+								children: [soundtrack.artist, soundtrack.region ? ` · ${soundtrack.region}` : ""]
+							}),
+							!compact && soundtrack.vibe && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: `mt-0.5 truncate text-[10.5px] ${mutedTextCls}`,
+								children: soundtrack.vibe
+							})
+						]
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center gap-1.5 shrink-0",
+						children: [canPlay && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: togglePlay,
+							"aria-label": playing ? `Pause ${soundtrack.title}` : `Play ${soundtrack.title}`,
+							className: "inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#1E40AF] text-white transition-colors hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
+							children: playing ? /* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "h-3.5 w-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "h-3.5 w-3.5 ml-0.5" })
+						}), !compact && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => setMuted((m) => !m),
+							"aria-label": muted ? "Unmute audio" : "Mute audio",
+							className: `inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${darkSurface ? "hover:bg-white/10 text-slate-200" : "hover:bg-slate-200/70 text-slate-600 dark:text-slate-300 dark:hover:bg-slate-800"}`,
+							children: muted ? /* @__PURE__ */ import_jsx_runtime.jsx(VolumeX, { className: "h-3.5 w-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "h-3.5 w-3.5" })
+						})] }), (soundtrack.trackViewUrl || soundtrack.sourceUrl) && /* @__PURE__ */ import_jsx_runtime.jsx("a", {
+							href: soundtrack.trackViewUrl || soundtrack.sourceUrl,
+							target: "_blank",
+							rel: "noopener noreferrer",
+							"aria-label": `Open ${soundtrack.title} externally`,
+							title: "Open track link",
+							className: `inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${darkSurface ? "hover:bg-white/10 text-slate-200" : "hover:bg-slate-200/70 text-slate-500 dark:text-slate-400 dark:hover:bg-slate-800"}`,
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "h-3.5 w-3.5" })
+						})]
+					})
+				]
+			}),
+			canPlay && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "mt-2.5 flex items-center gap-2",
+				children: [
+					/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+						className: `font-mono text-[10px] tabular-nums ${mutedTextCls}`,
+						children: ["0:", String(Math.floor(progress)).padStart(2, "0")]
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "relative flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "absolute inset-y-0 left-0 rounded-full bg-[#1E40AF] dark:bg-[#60A5FA]",
+							style: { width: `${pct}%` }
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+							type: "range",
+							min: 0,
+							max: Math.max(1, duration),
+							step: .1,
+							value: progress,
+							onChange: (e) => handleScrub(Number(e.target.value)),
+							"aria-label": "Audio progress",
+							className: "absolute inset-0 h-full w-full cursor-pointer opacity-0"
+						})]
+					}),
+					/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+						className: `font-mono text-[10px] tabular-nums ${mutedTextCls}`,
+						children: ["0:", String(Math.floor(duration)).padStart(2, "0")]
+					})
+				]
+			}),
+			!canPlay && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+				className: `mt-1.5 text-[10.5px] ${mutedTextCls}`,
+				children: "Audio preview unavailable for this track — use the link button to listen externally."
+			}),
+			playError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+				className: "mt-1 text-[10.5px] text-amber-600 dark:text-amber-300",
+				children: playError
+			})
+		]
+	});
+}
 // src/components/PublicLightboxModal.tsx
 function getNativeFullscreenElement() {
 	if (typeof document === "undefined") return null;
@@ -92059,6 +93218,7 @@ function exitNativeFullscreen() {
 function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivateOwned = false, onToggleFavorite, onDeleteMemory, onClose, onPrev, onNext }) {
 	const [showFaces, setShowFaces] = import_react.useState(true);
 	const [videoUrl, setVideoUrl] = import_react.useState(null);
+	const [hdImageUrl, setHdImageUrl] = import_react.useState(null);
 	const [videoLoading, setVideoLoading] = import_react.useState(false);
 	const [isFullscreen, setIsFullscreen] = import_react.useState(false);
 	const enteredNativeRef = import_react.useRef(false);
@@ -92153,28 +93313,44 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 		let active = true;
 		let revokeUrl = null;
 		setVideoUrl(null);
+		setHdImageUrl(null);
 		setVideoLoading(false);
-		if (!memory || memory.mediaType !== "video" || memory.isMotionReel) return;
-		const resolveVideo = async () => {
-			setVideoLoading(true);
-			try {
-				const localBlob = await loadMediaBlob(memory.id);
-				if (!active) return;
-				if (localBlob && localBlob.type.startsWith("video/")) {
-					const url = URL.createObjectURL(localBlob);
-					revokeUrl = url;
-					setVideoUrl(url);
-					return;
+		if (!memory || memory.isMotionReel) return;
+		const resolveMedia = async () => {
+			if (memory.mediaType === "video") {
+				setVideoLoading(true);
+				try {
+					const localBlob = await loadMediaBlob(memory.id);
+					if (!active) return;
+					if (localBlob && localBlob.type.startsWith("video/")) {
+						const url = URL.createObjectURL(localBlob);
+						revokeUrl = url;
+						setVideoUrl(url);
+						return;
+					}
+					if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
+						const cloudUrl = await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType);
+						if (active && cloudUrl) setVideoUrl(cloudUrl);
+					}
+				} finally {
+					if (active) setVideoLoading(false);
 				}
-				if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-					const cloudUrl = await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType);
-					if (active && cloudUrl) setVideoUrl(cloudUrl);
-				}
-			} finally {
-				if (active) setVideoLoading(false);
+				return;
+			}
+			const localPhotoBlob = await loadMediaBlob(memory.id);
+			if (!active) return;
+			if (localPhotoBlob && localPhotoBlob.type.startsWith("image/")) {
+				const url = URL.createObjectURL(localPhotoBlob);
+				revokeUrl = url;
+				setHdImageUrl(url);
+				return;
+			}
+			if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
+				const cloudUrl = await loadPublicVideoUrl(memory.id, memory.cloudVideoChunkCount || 0, memory.mimeType || "image/jpeg");
+				if (active && cloudUrl) setHdImageUrl(cloudUrl);
 			}
 		};
-		resolveVideo();
+		resolveMedia();
 		return () => {
 			active = false;
 			if (revokeUrl) URL.revokeObjectURL(revokeUrl);
@@ -92225,7 +93401,11 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							playsInline: true,
 							className: "h-full w-full object-contain bg-black"
 						}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
+							!isVideo && hdImageUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
+								src: hdImageUrl,
+								alt: memory.title,
+								className: `h-full w-full bg-black ${isFullscreen ? "object-contain" : "object-cover"}`
+							}) : /* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
 								memory,
 								privateVaultUid: isPrivateOwned ? privateVaultUid : null,
 								className: isFullscreen ? "w-full h-full bg-black" : "w-full h-full",
@@ -92289,6 +93469,17 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 						onClick: () => setShowFaces((v) => !v),
 						className: "absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-900",
 						children: [showFaces ? /* @__PURE__ */ import_jsx_runtime.jsx(EyeOff, { className: "h-3.5 w-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Eye, { className: "h-3.5 w-3.5" }), showFaces ? "Hide faces" : `Show faces (${memory.faces.length})`]
+					}),
+					isFullscreen && memory.soundtrack && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "relative z-20 shrink-0 border-t border-white/10 bg-black/90 px-4 py-2.5",
+						children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							className: "mx-auto max-w-md",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(SoundtrackPlayer, {
+								soundtrack: memory.soundtrack,
+								compact: true,
+								darkSurface: true
+							})
+						})
 					})
 				]
 			}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -92320,6 +93511,13 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 					/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 						className: "text-sm leading-relaxed text-slate-600 dark:text-slate-300",
 						children: memory.caption || "No story recorded for this memory yet."
+					}),
+					!isFullscreen && memory.soundtrack && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "pt-1",
+						children: /* @__PURE__ */ import_jsx_runtime.jsx(SoundtrackPlayer, {
+							soundtrack: memory.soundtrack,
+							compact: true
+						})
 					}),
 					memory.tags.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "pt-2 border-t border-slate-100 dark:border-slate-800",
@@ -93163,6 +94361,2343 @@ function HolidayAdminView({ config, isAuthorizedAdmin, onSave, onOpenLogin, onVi
 		]
 	});
 }
+// src/components/StudioView.tsx
+var BG_SWATCHES = [
+	{
+		hex: "#FFFFFF",
+		label: "Pure White"
+	},
+	{
+		hex: "#F6F4EF",
+		label: "Warm Paper"
+	},
+	{
+		hex: "#E5E7EB",
+		label: "Mist Gray"
+	},
+	{
+		hex: "#0B0F17",
+		label: "Obsidian"
+	},
+	{
+		hex: "#1E3A5F",
+		label: "Coastal Navy"
+	},
+	{
+		hex: "#F3E8E2",
+		label: "Soft Sand"
+	}
+];
+var TEXT_COLORS = [
+	"#FFFFFF",
+	"#0F172A",
+	"#FEF3C7",
+	"#93C5FD",
+	"#FCA5A5",
+	"#D1FAE5"
+];
+var STAMP_ITEMS = [
+	{
+		shape: "heart",
+		label: "Heart"
+	},
+	{
+		shape: "star",
+		label: "Star"
+	},
+	{
+		shape: "sparkle",
+		label: "Sparkle"
+	},
+	{
+		shape: "pin",
+		label: "Location Pin"
+	},
+	{
+		shape: "frame",
+		label: "Hairline Frame"
+	}
+];
+var INITIAL_SNAPSHOT = {
+	layout: "single",
+	aspectRatio: "4:3",
+	gap: 16,
+	radius: 14,
+	bgColor: "#FFFFFF",
+	slots: [],
+	adjustments: DEFAULT_ADJUSTMENTS,
+	textOverlays: [],
+	stamps: []
+};
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+	const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+	ctx.beginPath();
+	ctx.moveTo(x + radius, y);
+	ctx.lineTo(x + w - radius, y);
+	ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+	ctx.lineTo(x + w, y + h - radius);
+	ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+	ctx.lineTo(x + radius, y + h);
+	ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+	ctx.lineTo(x, y + radius);
+	ctx.quadraticCurveTo(x, y, x + radius, y);
+	ctx.closePath();
+}
+function drawStampShape(ctx, stamp, canvasW, canvasH) {
+	const scale = canvasW / 1080;
+	const cx = stamp.x * canvasW;
+	const cy = stamp.y * canvasH;
+	const sz = Math.max(18, stamp.size * scale);
+	ctx.save();
+	ctx.fillStyle = stamp.color;
+	ctx.strokeStyle = stamp.color;
+	if (stamp.shape === "frame") {
+		const pad = Math.max(16, sz * .65);
+		ctx.lineWidth = Math.max(2, 3 * scale);
+		ctx.globalAlpha = .85;
+		ctx.strokeRect(pad, pad, canvasW - pad * 2, canvasH - pad * 2);
+		ctx.restore();
+		return;
+	}
+	ctx.translate(cx, cy);
+	if (stamp.shape === "heart") {
+		const s = sz * .5;
+		ctx.beginPath();
+		ctx.moveTo(0, s * .72);
+		ctx.bezierCurveTo(-s * 1.25, s * .05, -s * 1.05, -s * .95, 0, -s * .3);
+		ctx.bezierCurveTo(s * 1.05, -s * .95, s * 1.25, s * .05, 0, s * .72);
+		ctx.fill();
+	} else if (stamp.shape === "star") {
+		const outer = sz * .55;
+		const inner = sz * .24;
+		ctx.beginPath();
+		for (let i = 0; i < 10; i++) {
+			const ang = -Math.PI / 2 + i * Math.PI / 5;
+			const r = i % 2 === 0 ? outer : inner;
+			const px = Math.cos(ang) * r;
+			const py = Math.sin(ang) * r;
+			if (i === 0) ctx.moveTo(px, py);
+			else ctx.lineTo(px, py);
+		}
+		ctx.closePath();
+		ctx.fill();
+	} else if (stamp.shape === "sparkle") {
+		const outer = sz * .58;
+		const inner = sz * .16;
+		ctx.beginPath();
+		for (let i = 0; i < 8; i++) {
+			const ang = i * Math.PI / 4;
+			const r = i % 2 === 0 ? outer : inner;
+			const px = Math.cos(ang) * r;
+			const py = Math.sin(ang) * r;
+			if (i === 0) ctx.moveTo(px, py);
+			else ctx.lineTo(px, py);
+		}
+		ctx.closePath();
+		ctx.fill();
+	} else if (stamp.shape === "pin") {
+		const r = sz * .34;
+		ctx.beginPath();
+		ctx.arc(0, -r * .45, r, Math.PI * .85, Math.PI * 2.15);
+		ctx.lineTo(0, sz * .58);
+		ctx.closePath();
+		ctx.fill();
+		ctx.fillStyle = stamp.color.toLowerCase() === "#ffffff" ? "#0F172A" : "#FFFFFF";
+		ctx.beginPath();
+		ctx.arc(0, -r * .45, r * .38, 0, Math.PI * 2);
+		ctx.fill();
+	}
+	ctx.restore();
+}
+function LayoutWireframe({ id }) {
+	const rects = computeCollageRects(id, 44, 34, 3);
+	return /* @__PURE__ */ import_jsx_runtime.jsx("svg", {
+		viewBox: "0 0 44 34",
+		className: "h-7 w-9 shrink-0",
+		"aria-hidden": "true",
+		children: rects.map((r, i) => /* @__PURE__ */ import_jsx_runtime.jsx("rect", {
+			x: r.x,
+			y: r.y,
+			width: r.w,
+			height: r.h,
+			rx: 2,
+			transform: r.rotationDeg ? `rotate(${r.rotationDeg} ${r.x + r.w / 2} ${r.y + r.h / 2})` : void 0,
+			className: "fill-current opacity-80"
+		}, i))
+	});
+}
+function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = null, onClearSeed, onOpenLogin, onPublish, onViewPublicSite }) {
+	const [state, setState] = import_react.useState(INITIAL_SNAPSHOT);
+	const [history, setHistory] = import_react.useState([]);
+	const [future, setFuture] = import_react.useState([]);
+	const [activeTab, setActiveTab] = import_react.useState("layout");
+	const [selectedSlotIdx, setSelectedSlotIdx] = import_react.useState(0);
+	const [selectedTextId, setSelectedTextId] = import_react.useState(null);
+	const [selectedStampId, setSelectedStampId] = import_react.useState(null);
+	const [archivePickerOpen, setArchivePickerOpen] = import_react.useState(false);
+	const [hdEnabled, setHdEnabled] = import_react.useState(false);
+	const [imgCache, setImgCache] = import_react.useState({});
+	const canvasRef = import_react.useRef(null);
+	const dragRef = import_react.useRef(null);
+	const [title, setTitle] = import_react.useState("");
+	const [caption, setCaption] = import_react.useState("");
+	const [location, setLocation] = import_react.useState("");
+	const [mood, setMood] = import_react.useState("Warm");
+	const [capturedAt, setCapturedAt] = import_react.useState((/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
+	const [albumId, setAlbumId] = import_react.useState(albums[0]?.id || "");
+	const [tagsText, setTagsText] = import_react.useState("collage, studio");
+	const [personIds, setPersonIds] = import_react.useState(people.slice(0, 2).map((p) => p.id));
+	const [titleAiBusy, setTitleAiBusy] = import_react.useState(false);
+	const [titleAiError, setTitleAiError] = import_react.useState(null);
+	const [titleSuggestions, setTitleSuggestions] = import_react.useState([]);
+	const [captionAiBusy, setCaptionAiBusy] = import_react.useState(false);
+	const [captionAiError, setCaptionAiError] = import_react.useState(null);
+	const [captionSuggestions, setCaptionSuggestions] = import_react.useState([]);
+	const [soundtrack, setSoundtrack] = import_react.useState(null);
+	const [musicRegion, setMusicRegion] = import_react.useState(ASIA_MUSIC_REGIONS[0]);
+	const [musicLoading, setMusicLoading] = import_react.useState(false);
+	const [musicError, setMusicError] = import_react.useState(null);
+	const [musicSuggestions, setMusicSuggestions] = import_react.useState([]);
+	const [musicSources, setMusicSources] = import_react.useState([]);
+	const [musicSearch, setMusicSearch] = import_react.useState("");
+	const [searchResults, setSearchResults] = import_react.useState([]);
+	const [searchingMusic, setSearchingMusic] = import_react.useState(false);
+	const [previewKey, setPreviewKey] = import_react.useState(null);
+	const auditionAudioRef = import_react.useRef(null);
+	const autoSuggestedForCountRef = import_react.useRef(0);
+	const [publishing, setPublishing] = import_react.useState(false);
+	const [publishError, setPublishError] = import_react.useState(null);
+	const [publishedSuccess, setPublishedSuccess] = import_react.useState(null);
+	const commit = import_react.useCallback((updater) => {
+		setState((prev) => {
+			const next = updater(prev);
+			setHistory((h) => [...h.slice(-24), prev]);
+			setFuture([]);
+			return next;
+		});
+	}, []);
+	const handleUndo = () => {
+		if (history.length === 0) return;
+		const prev = history[history.length - 1];
+		setHistory((h) => h.slice(0, -1));
+		setFuture((f) => [state, ...f.slice(0, 24)]);
+		setState(prev);
+	};
+	const handleRedo = () => {
+		if (future.length === 0) return;
+		const next = future[0];
+		setFuture((f) => f.slice(1));
+		setHistory((h) => [...h.slice(-24), state]);
+		setState(next);
+	};
+	import_react.useEffect(() => {
+		if (!seedMemory || !isAuthorizedAdmin) return;
+		let cancelled = false;
+		(async () => {
+			let src = resolveAssetKey(seedMemory.assetKey, seedMemory.id);
+			if (!src) src = await loadThumbnail(seedMemory.id) || await loadPublicThumbnail(seedMemory.id) || "";
+			if (cancelled || !src) return;
+			commit((prev) => ({
+				...prev,
+				layout: "single",
+				slots: [{
+					id: makeId("slot"),
+					src,
+					label: seedMemory.title,
+					zoom: 1,
+					offsetX: 0,
+					offsetY: 0
+				}]
+			}));
+			setTitle(seedMemory.title ? `${seedMemory.title} (Edit)` : "");
+			setCaption(seedMemory.caption || "");
+			setLocation(seedMemory.location || "");
+			setMood(seedMemory.mood || "Warm");
+			setAlbumId(seedMemory.albumId || albums[0]?.id || "");
+			setTagsText((seedMemory.tags || []).join(", "));
+			setPersonIds(seedMemory.personIds || []);
+			if (seedMemory.soundtrack) setSoundtrack(sanitizeSoundtrack(seedMemory.soundtrack));
+			setSelectedSlotIdx(0);
+			onClearSeed?.();
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [
+		seedMemory,
+		isAuthorizedAdmin,
+		albums,
+		commit,
+		onClearSeed
+	]);
+	import_react.useEffect(() => {
+		const needed = state.slots.map((s) => s.src).filter((s) => s && !imgCache[s]);
+		if (needed.length === 0) return;
+		needed.forEach((src) => {
+			const img = new Image();
+			img.crossOrigin = "anonymous";
+			img.onload = () => {
+				setImgCache((prev) => prev[src] ? prev : {
+					...prev,
+					[src]: img
+				});
+			};
+			img.src = src;
+		});
+	}, [state.slots, imgCache]);
+	import_react.useEffect(() => {
+		return () => {
+			auditionAudioRef.current?.pause();
+		};
+	}, []);
+	const maxSlots = getLayoutSlotCount(state.layout);
+	const resMultiplier = hdEnabled ? 2 : 1;
+	const canvasDims = import_react.useMemo(() => getCanvasDimensions(state.aspectRatio, hdEnabled), [state.aspectRatio, hdEnabled]);
+	const slotRects = import_react.useMemo(() => computeCollageRects(state.layout, canvasDims.width, canvasDims.height, state.gap * resMultiplier), [
+		state.layout,
+		canvasDims.width,
+		canvasDims.height,
+		state.gap,
+		resMultiplier
+	]);
+	const drawCanvas = import_react.useCallback((targetCanvas, scaleFactor = 1, opts) => {
+		const w = Math.max(1, Math.round(canvasDims.width * scaleFactor));
+		const h = Math.max(1, Math.round(canvasDims.height * scaleFactor));
+		if (targetCanvas.width !== w) targetCanvas.width = w;
+		if (targetCanvas.height !== h) targetCanvas.height = h;
+		const ctx = targetCanvas.getContext("2d");
+		if (!ctx) return;
+		const visualScale = scaleFactor * resMultiplier;
+		ctx.imageSmoothingEnabled = true;
+		ctx.imageSmoothingQuality = hdEnabled ? "high" : "medium";
+		ctx.save();
+		ctx.fillStyle = state.bgColor;
+		ctx.fillRect(0, 0, w, h);
+		const rects = computeCollageRects(state.layout, w, h, state.gap * visualScale);
+		const filterStr = buildCssFilterString(state.adjustments, hdEnabled);
+		rects.forEach((rect, idx) => {
+			const slot = state.slots[idx];
+			const cornerR = Math.min(state.radius * visualScale, rect.w / 2, rect.h / 2);
+			ctx.save();
+			if (rect.rotationDeg) {
+				ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
+				ctx.rotate(rect.rotationDeg * Math.PI / 180);
+				ctx.translate(-(rect.x + rect.w / 2), -(rect.y + rect.h / 2));
+			}
+			if (rect.polaroidFrame) {
+				ctx.save();
+				ctx.shadowColor = "rgba(15, 23, 42, 0.24)";
+				ctx.shadowBlur = 24 * visualScale;
+				ctx.shadowOffsetY = 10 * visualScale;
+				ctx.fillStyle = "#FFFFFF";
+				drawRoundedRectPath(ctx, rect.x, rect.y, rect.w, rect.h, Math.max(4, cornerR * .4));
+				ctx.fill();
+				ctx.restore();
+			}
+			const padX = rect.polaroidFrame ? 16 * visualScale : 0;
+			const padTop = rect.polaroidFrame ? 16 * visualScale : 0;
+			const padBottom = rect.polaroidFrame ? 52 * visualScale : 0;
+			const fx = rect.x + padX;
+			const fy = rect.y + padTop;
+			const fw = Math.max(10, rect.w - padX * 2);
+			const fh = Math.max(10, rect.h - padTop - padBottom);
+			drawRoundedRectPath(ctx, fx, fy, fw, fh, rect.polaroidFrame ? 4 : cornerR);
+			ctx.clip();
+			if (slot && imgCache[slot.src]) {
+				const img = imgCache[slot.src];
+				ctx.save();
+				ctx.translate(fx + fw / 2, fy + fh / 2);
+				if (state.adjustments.rotateDeg) ctx.rotate(state.adjustments.rotateDeg * Math.PI / 180);
+				ctx.scale(state.adjustments.flipH ? -1 : 1, state.adjustments.flipV ? -1 : 1);
+				ctx.filter = filterStr;
+				const coverScale = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * slot.zoom;
+				const dw = img.naturalWidth * coverScale;
+				const dh = img.naturalHeight * coverScale;
+				const maxShiftX = Math.max(0, (dw - fw) / 2);
+				const maxShiftY = Math.max(0, (dh - fh) / 2);
+				const dx = -dw / 2 + slot.offsetX * maxShiftX;
+				const dy = -dh / 2 + slot.offsetY * maxShiftY;
+				ctx.drawImage(img, dx, dy, dw, dh);
+				ctx.restore();
+			} else {
+				ctx.fillStyle = state.bgColor.toLowerCase() === "#0b0f17" ? "#1E293B" : "#E2E8F0";
+				ctx.fillRect(fx, fy, fw, fh);
+				ctx.fillStyle = state.bgColor.toLowerCase() === "#0b0f17" ? "#94A3B8" : "#64748B";
+				ctx.font = `600 ${Math.round(24 * visualScale)}px "Plus Jakarta Sans", system-ui, sans-serif`;
+				ctx.textAlign = "center";
+				ctx.textBaseline = "middle";
+				ctx.fillText(`Slot ${idx + 1}`, fx + fw / 2, fy + fh / 2);
+			}
+			ctx.restore();
+		});
+		if (state.adjustments.vignette > 0 && state.slots.length > 0) {
+			const strength = Math.min(.8, state.adjustments.vignette / 120);
+			const grad = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .25, w / 2, h / 2, Math.hypot(w, h) * .56);
+			grad.addColorStop(0, "rgba(0,0,0,0)");
+			grad.addColorStop(1, `rgba(0,0,0,${strength.toFixed(3)})`);
+			ctx.fillStyle = grad;
+			ctx.fillRect(0, 0, w, h);
+		}
+		state.stamps.forEach((stamp) => drawStampShape(ctx, stamp, w, h));
+		const textScale = w / 1080;
+		state.textOverlays.forEach((layer) => {
+			if (!layer.text.trim()) return;
+			const fontSize = Math.max(14, Math.round(layer.size * textScale));
+			const fontFamily = layer.font === "display" ? "\"Fraunces\", Georgia, serif" : layer.font === "mono" ? "\"JetBrains Mono\", monospace" : "\"Plus Jakarta Sans\", system-ui, sans-serif";
+			ctx.save();
+			ctx.font = `600 ${fontSize}px ${fontFamily}`;
+			ctx.textAlign = layer.align;
+			ctx.textBaseline = "middle";
+			const lines = layer.text.split("\n");
+			const lineHeight = fontSize * 1.24;
+			const tx = layer.x * w;
+			const ty = layer.y * h;
+			const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 20);
+			const blockH = lines.length * lineHeight;
+			if (layer.boxStyle !== "none") {
+				const padX = fontSize * .55;
+				const padY = fontSize * .3;
+				let bx = tx - maxLineW / 2 - padX;
+				if (layer.align === "left") bx = tx - padX;
+				if (layer.align === "right") bx = tx - maxLineW - padX;
+				const by = ty - blockH / 2 - padY;
+				ctx.fillStyle = layer.boxStyle === "dark" ? "rgba(11, 15, 23, 0.72)" : "rgba(255, 255, 255, 0.88)";
+				drawRoundedRectPath(ctx, bx, by, maxLineW + padX * 2, blockH + padY * 2, fontSize * .25);
+				ctx.fill();
+			} else {
+				ctx.shadowColor = "rgba(0,0,0,0.45)";
+				ctx.shadowBlur = 10 * textScale;
+				ctx.shadowOffsetY = 2 * textScale;
+			}
+			ctx.fillStyle = layer.color;
+			lines.forEach((line, idx) => {
+				const ly = ty - (lines.length - 1) * lineHeight / 2 + idx * lineHeight;
+				ctx.fillText(line, tx, ly);
+			});
+			ctx.restore();
+		});
+		ctx.restore();
+		if (opts?.applySharpen && hdEnabled && state.slots.length > 0 && w >= 3 && h >= 3) try {
+			const sharpened = computeUnsharpMask(ctx.getImageData(0, 0, w, h).data, w, h, .35);
+			ctx.putImageData(new ImageData(new Uint8ClampedArray(sharpened), w, h), 0, 0);
+		} catch {}
+	}, [
+		canvasDims,
+		state,
+		imgCache,
+		hdEnabled,
+		resMultiplier
+	]);
+	import_react.useEffect(() => {
+		if (canvasRef.current) drawCanvas(canvasRef.current, 1, { applySharpen: hdEnabled && dragRef.current === null });
+	}, [drawCanvas, hdEnabled]);
+	const exportCanvasDataUrl = import_react.useCallback((mime = "image/jpeg", maxChars = 72e4) => {
+		const offscreen = document.createElement("canvas");
+		if (mime === "image/png") {
+			drawCanvas(offscreen, 1, { applySharpen: hdEnabled });
+			return offscreen.toDataURL("image/png");
+		}
+		drawCanvas(offscreen, 1, { applySharpen: hdEnabled });
+		const qualities = hdEnabled ? [
+			.9,
+			.84,
+			.78,
+			.72,
+			.66
+		] : [.82, .68];
+		let out = offscreen.toDataURL("image/jpeg", qualities[0]);
+		for (let i = 1; i < qualities.length && out.length > maxChars; i++) out = offscreen.toDataURL("image/jpeg", qualities[i]);
+		if (out.length > maxChars) {
+			drawCanvas(offscreen, hdEnabled ? .55 : .78, { applySharpen: false });
+			out = offscreen.toDataURL("image/jpeg", .72);
+			if (out.length > maxChars) out = offscreen.toDataURL("image/jpeg", .62);
+		}
+		return out;
+	}, [drawCanvas, hdEnabled]);
+	const exportHdBlob = import_react.useCallback(async () => {
+		if (!hdEnabled || state.slots.length === 0) return void 0;
+		const offscreen = document.createElement("canvas");
+		drawCanvas(offscreen, 1, { applySharpen: true });
+		const encode = (quality) => new Promise((resolve) => offscreen.toBlob((blob) => resolve(blob), "image/jpeg", quality));
+		let blob = await encode(.92);
+		if (blob && blob.size > 4194304) blob = await encode(.84);
+		if (blob && blob.size > 4194304) blob = await encode(.75);
+		return blob && blob.size <= 4194304 ? blob : void 0;
+	}, [
+		drawCanvas,
+		hdEnabled,
+		state.slots.length
+	]);
+	const handleAddFiles = async (fileList) => {
+		if (!fileList || fileList.length === 0) return;
+		const files = Array.from(fileList).filter((f) => f.type.startsWith("image/"));
+		if (files.length === 0) return;
+		const { maxSide, quality } = getHdUploadConfig(hdEnabled);
+		const loaded = [];
+		for (const f of files.slice(0, 4)) try {
+			const compressed = await compressImageToDataUrl(f, maxSide, quality);
+			loaded.push({
+				id: makeId("slot"),
+				src: compressed.dataUrl,
+				label: f.name.replace(/\.[^.]+$/, "").slice(0, 60),
+				zoom: 1,
+				offsetX: 0,
+				offsetY: 0
+			});
+		} catch {}
+		if (loaded.length === 0) return;
+		commit((prev) => {
+			const total = [...prev.slots, ...loaded].slice(0, 4);
+			let nextLayout = prev.layout;
+			if (prev.layout === "single" && total.length === 2) nextLayout = "split-v";
+			if (total.length === 3 && getLayoutSlotCount(prev.layout) < 3) nextLayout = "grid-3-left";
+			if (total.length >= 4 && getLayoutSlotCount(prev.layout) < 4) nextLayout = "grid-4";
+			return {
+				...prev,
+				layout: nextLayout,
+				slots: total
+			};
+		});
+		setSelectedSlotIdx(0);
+		setPublishedSuccess(null);
+	};
+	const handleAddArchiveMemory = async (mem) => {
+		let src = resolveAssetKey(mem.assetKey, mem.id);
+		if (!src) src = await loadThumbnail(mem.id) || await loadPublicThumbnail(mem.id) || "";
+		if (!src) return;
+		commit((prev) => {
+			const nextSlots = [...prev.slots, {
+				id: makeId("slot"),
+				src,
+				label: mem.title,
+				zoom: 1,
+				offsetX: 0,
+				offsetY: 0
+			}].slice(0, 4);
+			let nextLayout = prev.layout;
+			if (prev.layout === "single" && nextSlots.length === 2) nextLayout = "split-v";
+			if (nextSlots.length === 3 && getLayoutSlotCount(prev.layout) < 3) nextLayout = "grid-3-left";
+			if (nextSlots.length >= 4 && getLayoutSlotCount(prev.layout) < 4) nextLayout = "grid-4";
+			return {
+				...prev,
+				layout: nextLayout,
+				slots: nextSlots
+			};
+		});
+		setArchivePickerOpen(false);
+		setPublishedSuccess(null);
+	};
+	const handleSwapSlot = (idx, dir) => {
+		const target = idx + dir;
+		if (target < 0 || target >= state.slots.length) return;
+		commit((prev) => {
+			const arr = [...prev.slots];
+			const temp = arr[idx];
+			arr[idx] = arr[target];
+			arr[target] = temp;
+			return {
+				...prev,
+				slots: arr
+			};
+		});
+		setSelectedSlotIdx(target);
+	};
+	const getCanvasNormPoint = (e) => {
+		const rect = e.currentTarget.getBoundingClientRect();
+		return {
+			nx: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+			ny: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height))
+		};
+	};
+	const handlePointerDown = (e) => {
+		const { nx, ny } = getCanvasNormPoint(e);
+		if (selectedTextId) {
+			const layer = state.textOverlays.find((l) => l.id === selectedTextId);
+			if (layer && Math.hypot(layer.x - nx, layer.y - ny) < .18) {
+				dragRef.current = {
+					kind: "text",
+					id: layer.id,
+					startX: nx,
+					startY: ny,
+					origX: layer.x,
+					origY: layer.y
+				};
+				e.currentTarget.setPointerCapture(e.pointerId);
+				return;
+			}
+		}
+		if (selectedStampId) {
+			const stamp = state.stamps.find((s) => s.id === selectedStampId);
+			if (stamp && stamp.shape !== "frame" && Math.hypot(stamp.x - nx, stamp.y - ny) < .14) {
+				dragRef.current = {
+					kind: "stamp",
+					id: stamp.id,
+					startX: nx,
+					startY: ny,
+					origX: stamp.x,
+					origY: stamp.y
+				};
+				e.currentTarget.setPointerCapture(e.pointerId);
+				return;
+			}
+		}
+		const px = nx * canvasDims.width;
+		const py = ny * canvasDims.height;
+		const hitIdx = slotRects.findIndex((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+		if (hitIdx >= 0) {
+			setSelectedSlotIdx(hitIdx);
+			const slot = state.slots[hitIdx];
+			if (slot) {
+				dragRef.current = {
+					kind: "slot",
+					id: slot.id,
+					startX: nx,
+					startY: ny,
+					origX: slot.offsetX,
+					origY: slot.offsetY
+				};
+				e.currentTarget.setPointerCapture(e.pointerId);
+			}
+		}
+	};
+	const handlePointerMove = (e) => {
+		const drag = dragRef.current;
+		if (!drag) return;
+		const { nx, ny } = getCanvasNormPoint(e);
+		const dx = nx - drag.startX;
+		const dy = ny - drag.startY;
+		if (drag.kind === "text") setState((prev) => ({
+			...prev,
+			textOverlays: prev.textOverlays.map((l) => l.id === drag.id ? {
+				...l,
+				x: Math.max(.05, Math.min(.95, drag.origX + dx)),
+				y: Math.max(.05, Math.min(.95, drag.origY + dy))
+			} : l)
+		}));
+		else if (drag.kind === "stamp") setState((prev) => ({
+			...prev,
+			stamps: prev.stamps.map((s) => s.id === drag.id ? {
+				...s,
+				x: Math.max(.05, Math.min(.95, drag.origX + dx)),
+				y: Math.max(.05, Math.min(.95, drag.origY + dy))
+			} : s)
+		}));
+		else if (drag.kind === "slot") setState((prev) => ({
+			...prev,
+			slots: prev.slots.map((s) => s.id === drag.id ? {
+				...s,
+				offsetX: Math.max(-1, Math.min(1, drag.origX - dx * 2.5)),
+				offsetY: Math.max(-1, Math.min(1, drag.origY - dy * 2.5))
+			} : s)
+		}));
+	};
+	const handlePointerUp = () => {
+		const wasDragging = dragRef.current !== null;
+		dragRef.current = null;
+		if (wasDragging && hdEnabled && canvasRef.current) drawCanvas(canvasRef.current, 1, { applySharpen: true });
+	};
+	const fetchViralAsiaMusic = import_react.useCallback(async (regionOverride, isMore = false) => {
+		const targetRegion = regionOverride || musicRegion;
+		setMusicLoading(true);
+		setMusicError(null);
+		try {
+			let previewImage;
+			if (state.slots.length > 0 && canvasRef.current) {
+				const small = document.createElement("canvas");
+				const previewScale = Math.min(.42, 520 / Math.max(canvasDims.width, canvasDims.height));
+				drawCanvas(small, previewScale, { applySharpen: false });
+				previewImage = small.toDataURL("image/jpeg", .62);
+			}
+			const res = await fetch("/api/ai/suggest-music", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					imageDataUrl: previewImage,
+					region: targetRegion,
+					mood,
+					title,
+					caption,
+					avoidTracks: isMore ? musicSuggestions.map((t) => `${t.title} - ${t.artist}`) : []
+				})
+			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("Live viral Asia music suggestions require the app server with Gemini configured.");
+			const data = await res.json();
+			if (!res.ok) throw new Error(data.error || "Could not load viral Asian songs right now.");
+			const list = (Array.isArray(data.tracks) ? data.tracks : []).map((t, i) => ({
+				...t,
+				key: `${t.title}-${t.artist}-${i}`.toLowerCase()
+			}));
+			if (list.length === 0) throw new Error("No trending tracks matched right now. Try another region.");
+			setMusicSuggestions(list);
+			setMusicSources(Array.isArray(data.sources) ? data.sources : []);
+		} catch (err) {
+			setMusicError(err?.message || "Could not load viral Asian songs right now.");
+		} finally {
+			setMusicLoading(false);
+		}
+	}, [
+		musicRegion,
+		state.slots.length,
+		drawCanvas,
+		mood,
+		title,
+		caption,
+		musicSuggestions
+	]);
+	import_react.useEffect(() => {
+		if (activeTab === "music" && isAuthorizedAdmin && state.slots.length > 0 && musicSuggestions.length === 0 && !musicLoading && !musicError && autoSuggestedForCountRef.current !== state.slots.length) {
+			autoSuggestedForCountRef.current = state.slots.length;
+			fetchViralAsiaMusic();
+		}
+	}, [
+		activeTab,
+		isAuthorizedAdmin,
+		state.slots.length,
+		musicSuggestions.length,
+		musicLoading,
+		musicError,
+		fetchViralAsiaMusic
+	]);
+	const handleSearchMusic = async (e) => {
+		e?.preventDefault();
+		const q = musicSearch.trim();
+		if (q.length < 2) return;
+		setSearchingMusic(true);
+		setMusicError(null);
+		try {
+			const res = await fetch(`/api/music/search?q=${encodeURIComponent(q)}`);
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("Music search requires the app server.");
+			const data = await res.json();
+			const rows = (Array.isArray(data.tracks) ? data.tracks : []).map((t, i) => ({
+				...t,
+				region: "Music Search",
+				key: `search-${t.title}-${t.artist}-${i}`.toLowerCase()
+			}));
+			setSearchResults(rows);
+		} catch (err) {
+			setMusicError(err?.message || "Could not search songs right now.");
+		} finally {
+			setSearchingMusic(false);
+		}
+	};
+	const toggleAudition = async (track) => {
+		if (!track.previewUrl) return;
+		const audio = auditionAudioRef.current;
+		if (!audio) return;
+		if (previewKey === track.key) {
+			audio.pause();
+			setPreviewKey(null);
+			return;
+		}
+		try {
+			audio.src = track.previewUrl;
+			audio.volume = .75;
+			audio.currentTime = 0;
+			await audio.play();
+			setPreviewKey(track.key);
+		} catch {
+			setPreviewKey(null);
+		}
+	};
+	const handleAttachTrack = (track) => {
+		auditionAudioRef.current?.pause();
+		setPreviewKey(null);
+		setSoundtrack(sanitizeSoundtrack({
+			title: track.title,
+			artist: track.artist,
+			region: track.region,
+			vibe: track.vibe,
+			previewUrl: track.previewUrl,
+			artworkUrl: track.artworkUrl,
+			trackViewUrl: track.trackViewUrl,
+			sourceUrl: track.sourceUrl,
+			volume: soundtrack?.volume ?? .75,
+			startSec: 0,
+			loop: true,
+			displayStyle: soundtrack?.displayStyle ?? "card"
+		}));
+	};
+	const handleSuggestTitles = async () => {
+		setTitleAiBusy(true);
+		setTitleAiError(null);
+		try {
+			let imageDataUrl;
+			if (state.slots.length > 0 && canvasRef.current) {
+				const small = document.createElement("canvas");
+				const previewScale = Math.min(.45, 520 / Math.max(canvasDims.width, canvasDims.height));
+				drawCanvas(small, previewScale, { applySharpen: false });
+				imageDataUrl = small.toDataURL("image/jpeg", .65);
+			}
+			const res = await fetch("/api/ai/suggest-titles", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					imageDataUrl,
+					mediaType: "photo",
+					location,
+					mood,
+					tags: tagsText,
+					capturedAt,
+					existingTitle: title,
+					caption,
+					avoidTitles: titleSuggestions
+				})
+			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI title suggestions require the app server with Gemini configured.");
+			const data = await res.json();
+			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) throw new Error(data.error || "Could not generate title suggestions.");
+			setTitleSuggestions(data.suggestions);
+		} catch (err) {
+			setTitleAiError(err?.message || "Could not generate title suggestions.");
+		} finally {
+			setTitleAiBusy(false);
+		}
+	};
+	const handleSuggestCaptions = async () => {
+		setCaptionAiBusy(true);
+		setCaptionAiError(null);
+		try {
+			let imageDataUrl;
+			if (state.slots.length > 0 && canvasRef.current) {
+				const small = document.createElement("canvas");
+				const previewScale = Math.min(.45, 520 / Math.max(canvasDims.width, canvasDims.height));
+				drawCanvas(small, previewScale, { applySharpen: false });
+				imageDataUrl = small.toDataURL("image/jpeg", .65);
+			}
+			const res = await fetch("/api/ai/suggest-captions", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title,
+					location,
+					mood,
+					tags: tagsText,
+					capturedAt,
+					existingCaption: caption,
+					imageDataUrl,
+					mediaType: "photo"
+				})
+			});
+			if (!(res.headers.get("content-type") || "").includes("application/json")) throw new Error("AI caption suggestions require the app server with Gemini configured.");
+			const data = await res.json();
+			if (!res.ok || !Array.isArray(data.suggestions) || data.suggestions.length === 0) throw new Error(data.error || "Could not generate caption suggestions.");
+			setCaptionSuggestions(data.suggestions);
+		} catch (err) {
+			setCaptionAiError(err?.message || "Could not generate caption suggestions.");
+		} finally {
+			setCaptionAiBusy(false);
+		}
+	};
+	const handleDownload = (mime) => {
+		if (state.slots.length === 0) return;
+		const dataUrl = exportCanvasDataUrl(mime, 12e6);
+		const a = document.createElement("a");
+		const hdSuffix = hdEnabled ? "-hd" : "";
+		a.href = dataUrl;
+		a.download = `${(title.trim() || "studio-collage").toLowerCase().replace(/[^a-z0-9]+/g, "-")}${hdSuffix}.${mime === "image/png" ? "png" : "jpg"}`;
+		a.click();
+	};
+	const handlePublish = async () => {
+		setPublishError(null);
+		setPublishedSuccess(null);
+		const validation = validateStudioPostPayload({
+			isAuthorizedAdmin,
+			title,
+			slotCount: state.slots.length,
+			hasRenderedImage: Boolean(canvasRef.current && state.slots.length > 0)
+		});
+		if (!validation.ok) {
+			setPublishError(validation.error || "Cannot publish yet.");
+			setActiveTab("post");
+			return;
+		}
+		setPublishing(true);
+		try {
+			const thumbDataUrl = exportCanvasDataUrl("image/jpeg", 72e4);
+			const hdBlob = hdEnabled ? await exportHdBlob() : void 0;
+			const id = makeId("mem");
+			const cleanTrack = sanitizeSoundtrack(soundtrack);
+			const memory = {
+				id,
+				title: title.trim(),
+				caption: caption.trim(),
+				mediaType: "photo",
+				mimeType: "image/jpeg",
+				capturedAt,
+				location: location.trim(),
+				mood: mood.trim() || "Warm",
+				albumId: albumId || null,
+				tags: normalizeTags([
+					...tagsText.split(","),
+					...state.slots.length > 1 ? ["collage"] : [],
+					...cleanTrack ? ["music"] : [],
+					...hdEnabled ? ["hd"] : []
+				]),
+				personIds,
+				faces: [],
+				isFavorite: false,
+				durationSec: 0,
+				sizeBytes: hdBlob ? hdBlob.size : Math.round(thumbDataUrl.length * 3 / 4),
+				width: canvasDims.width,
+				height: canvasDims.height,
+				cameraLabel: getHdCameraLabel(state.slots.length, hdEnabled),
+				assetKey: `cloud:${id}`,
+				hasCloudThumb: true,
+				cloudSynced: false,
+				checksum: simpleChecksum(`${id}:${title}:${state.slots.length}:${hdEnabled ? "hd" : "sd"}`),
+				...cleanTrack ? { soundtrack: cleanTrack } : {},
+				createdAtMs: Date.now(),
+				updatedAtMs: Date.now()
+			};
+			await onPublish(memory, thumbDataUrl, hdBlob);
+			setPublishedSuccess(`"${memory.title}"${hdEnabled ? " (HD)" : ""} is now posted on the home page.`);
+		} catch (err) {
+			setPublishError(err?.message || "Failed to publish your creation.");
+		} finally {
+			setPublishing(false);
+		}
+	};
+	if (!canUseAdminStudio(isAuthorizedAdmin)) return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-[#0F172A]",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300",
+				children: /* @__PURE__ */ import_jsx_runtime.jsx(Lock, { className: "h-5 w-5" })
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
+				className: "font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100",
+				children: "Admin Access Required"
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+				className: "mt-2 text-sm text-slate-500 dark:text-slate-400",
+				children: "Only authorized administrators can use the collage editor, attach trending Asian music, and post edits to the main webpage."
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "mt-5 flex items-center justify-center gap-2",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: onOpenLogin,
+					className: "rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]",
+					children: "Sign in as Admin"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: onViewPublicSite,
+					className: "rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
+					children: "Back to Public Page"
+				})]
+			})
+		]
+	});
+	const activeSlot = state.slots[selectedSlotIdx] || null;
+	const activeText = state.textOverlays.find((l) => l.id === selectedTextId) || null;
+	const activeStamp = state.stamps.find((s) => s.id === selectedStampId) || null;
+	const archivePhotos = memories.filter((m) => m.mediaType === "photo" || m.hasCloudThumb);
+	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+		className: "space-y-5",
+		children: [
+			/* @__PURE__ */ import_jsx_runtime.jsx("audio", {
+				ref: auditionAudioRef,
+				onEnded: () => setPreviewKey(null),
+				className: "hidden"
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+					className: "font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100",
+					children: "Creative Studio"
+				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+					className: "mt-0.5 text-xs text-slate-500 dark:text-slate-400",
+					children: "Build collages, fine-tune color, layer text, attach viral Asian music, and post straight to the main webpage."
+				})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex flex-wrap items-center gap-2",
+					children: [
+						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "inline-flex items-center rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: handleUndo,
+								disabled: history.length === 0,
+								"aria-label": "Undo",
+								title: "Undo",
+								className: "inline-flex h-9 w-9 items-center justify-center text-slate-600 hover:text-slate-900 disabled:opacity-35 dark:text-slate-300 dark:hover:text-white",
+								children: /* @__PURE__ */ import_jsx_runtime.jsx(Undo2, { className: "h-4 w-4" })
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: handleRedo,
+								disabled: future.length === 0,
+								"aria-label": "Redo",
+								title: "Redo",
+								className: "inline-flex h-9 w-9 items-center justify-center border-l border-slate-200 text-slate-600 hover:text-slate-900 disabled:opacity-35 dark:border-slate-800 dark:text-slate-300 dark:hover:text-white",
+								children: /* @__PURE__ */ import_jsx_runtime.jsx(Redo2, { className: "h-4 w-4" })
+							})]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => handleDownload("image/png"),
+							disabled: state.slots.length === 0,
+							className: "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Download, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Export PNG" })]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => setHdEnabled((prev) => !prev),
+							"aria-pressed": hdEnabled,
+							"aria-label": hdEnabled ? "Turn HD off" : "Turn HD on",
+							title: hdEnabled ? "HD is ON — 2× resolution with edge sharpening & micro-clarity" : "HD is OFF — click to enable 2× HD resolution and sharpening",
+							className: `inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap ${hdEnabled ? "border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-[#2563EB]/20 dark:text-[#93C5FD]" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"}`,
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("svg", {
+								viewBox: "0 0 24 18",
+								fill: "none",
+								"aria-hidden": "true",
+								className: "h-4 w-5 shrink-0",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("rect", {
+									x: "1",
+									y: "1",
+									width: "22",
+									height: "16",
+									rx: "3.5",
+									stroke: "currentColor",
+									strokeWidth: "1.75"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("text", {
+									x: "12",
+									y: "12.2",
+									textAnchor: "middle",
+									fill: "currentColor",
+									fontSize: "8.8",
+									fontWeight: "700",
+									fontFamily: "system-ui, -apple-system, sans-serif",
+									letterSpacing: "0.02em",
+									children: "HD"
+								})]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: hdEnabled ? "HD On" : "HD Off" })]
+						}),
+						/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => {
+								if (!title.trim() || state.slots.length === 0) {
+									setActiveTab("post");
+									if (state.slots.length === 0) setPublishError("Add at least one photo before publishing.");
+									return;
+								}
+								handlePublish();
+							},
+							disabled: publishing,
+							className: "inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap",
+							children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3.5 w-3.5 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? "Publishing…" : "Post to Home Page" })]
+						})
+					]
+				})]
+			}),
+			publishedSuccess && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishedSuccess }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					onClick: onViewPublicSite,
+					className: "font-semibold underline hover:no-underline",
+					children: "View Main Webpage"
+				})]
+			}),
+			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "grid grid-cols-1 lg:grid-cols-12 gap-6 items-start",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "lg:col-span-7 xl:col-span-8 space-y-3",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 dark:border-slate-800 dark:bg-[#080C13]",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "relative mx-auto flex max-h-[68vh] items-center justify-center overflow-hidden rounded-lg",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
+								ref: canvasRef,
+								onPointerDown: handlePointerDown,
+								onPointerMove: handlePointerMove,
+								onPointerUp: handlePointerUp,
+								onPointerCancel: handlePointerUp,
+								"aria-label": "Live photo and collage editor canvas",
+								className: "max-h-[64vh] max-w-full cursor-grab active:cursor-grabbing rounded shadow-sm touch-none",
+								style: {
+									width: "auto",
+									height: "auto"
+								}
+							}), state.slots.length === 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-7 w-7 text-slate-400" }),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-sm font-medium text-slate-700 dark:text-slate-200",
+										children: "Start by adding photos for your edit or collage"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs text-slate-500 dark:text-slate-400",
+										children: "Upload up to 4 photos from your device or choose from your archive."
+									})
+								]
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+								className: "font-mono tabular-nums",
+								children: [
+									canvasDims.width,
+									" × ",
+									canvasDims.height,
+									" px",
+									hdEnabled ? " · HD" : "",
+									" · ",
+									state.slots.length,
+									"/",
+									maxSlots,
+									" slot",
+									maxSlots === 1 ? "" : "s"
+								]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Drag canvas to pan photos or move selected text & stamps" })]
+						})]
+					}), soundtrack && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "space-y-1.5",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex items-center justify-between px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Attached soundtrack (plays when visitors open this picture)" }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: () => setSoundtrack(null),
+								className: "text-red-600 hover:underline dark:text-red-400",
+								children: "Remove song"
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsx(SoundtrackPlayer, { soundtrack })]
+					})]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "lg:col-span-5 xl:col-span-4 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A] overflow-hidden",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "grid grid-cols-5 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-900/60",
+						children: [
+							{
+								id: "layout",
+								label: "Layout",
+								icon: LayoutGrid
+							},
+							{
+								id: "adjust",
+								label: "Adjust",
+								icon: SlidersVertical
+							},
+							{
+								id: "text",
+								label: "Text",
+								icon: Type
+							},
+							{
+								id: "music",
+								label: "Music",
+								icon: Music2
+							},
+							{
+								id: "post",
+								label: "Post",
+								icon: Send
+							}
+						].map((t) => {
+							const Icon = t.icon;
+							const active = activeTab === t.id;
+							return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => setActiveTab(t.id),
+								className: `flex flex-col items-center justify-center gap-1 rounded-lg py-2 text-[11px] font-medium transition-colors whitespace-nowrap ${active ? "bg-white text-[#1E40AF] shadow-sm dark:bg-[#0F172A] dark:text-[#60A5FA]" : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"}`,
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Icon, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: t.label })]
+							}, t.id);
+						})
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "max-h-[72vh] overflow-y-auto p-4 space-y-5",
+						children: [
+							activeTab === "layout" && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+										children: "Photos"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-2 gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("label", {
+											className: "flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
+											children: [
+												/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }),
+												/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Upload Photos" }),
+												/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+													type: "file",
+													accept: "image/*",
+													multiple: true,
+													className: "hidden",
+													onChange: (e) => {
+														handleAddFiles(e.target.files);
+														e.target.value = "";
+													}
+												})
+											]
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => setArchivePickerOpen(true),
+											className: "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "From Archive" })]
+										})]
+									})]
+								}),
+								state.slots.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center justify-between",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+												children: "Selected Photos"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: () => commit((p) => ({
+													...p,
+													slots: []
+												})),
+												className: "text-[11px] text-red-600 hover:underline dark:text-red-400",
+												children: "Clear all"
+											})]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "space-y-1.5",
+											children: state.slots.map((slot, idx) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												onClick: () => setSelectedSlotIdx(idx),
+												role: "button",
+												tabIndex: 0,
+												onKeyDown: (e) => e.key === "Enter" && setSelectedSlotIdx(idx),
+												className: `flex items-center gap-2 rounded-lg border p-1.5 cursor-pointer transition-colors ${selectedSlotIdx === idx ? "border-[#1E40AF] bg-blue-50/50 dark:border-[#60A5FA] dark:bg-blue-500/10" : "border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900"}`,
+												children: [
+													/* @__PURE__ */ import_jsx_runtime.jsx("img", {
+														src: slot.src,
+														alt: slot.label,
+														className: "h-9 w-9 rounded object-cover shrink-0 bg-slate-200"
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "min-w-0 flex-1",
+														children: /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "truncate text-xs font-medium text-slate-800 dark:text-slate-100",
+															children: [
+																idx + 1,
+																". ",
+																slot.label
+															]
+														})
+													}),
+													/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-0.5 shrink-0",
+														children: [idx > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															"aria-label": "Move photo earlier",
+															onClick: (e) => {
+																e.stopPropagation();
+																handleSwapSlot(idx, -1);
+															},
+															className: "rounded p-1 text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800",
+															children: /* @__PURE__ */ import_jsx_runtime.jsx(ArrowLeftRight, { className: "h-3 w-3" })
+														}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															"aria-label": "Remove photo",
+															onClick: (e) => {
+																e.stopPropagation();
+																commit((p) => ({
+																	...p,
+																	slots: p.slots.filter((s) => s.id !== slot.id)
+																}));
+																setSelectedSlotIdx(0);
+															},
+															className: "rounded p-1 text-slate-400 hover:text-red-600 dark:hover:text-red-400",
+															children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3 w-3" })
+														})]
+													})
+												]
+											}, slot.id))
+										}),
+										activeSlot && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "pt-1",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
+													"Slot ",
+													selectedSlotIdx + 1,
+													" Zoom"
+												] }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums",
+													children: [activeSlot.zoom.toFixed(2), "×"]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 1,
+												max: 2.6,
+												step: .05,
+												value: activeSlot.zoom,
+												onChange: (e) => {
+													const nextZoom = Number(e.target.value);
+													setState((prev) => ({
+														...prev,
+														slots: prev.slots.map((s, i) => i === selectedSlotIdx ? {
+															...s,
+															zoom: nextZoom
+														} : s)
+													}));
+												},
+												className: "w-full accent-[#1E40AF]"
+											})]
+										})
+									]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+										children: "Collage Layout"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "grid grid-cols-2 gap-2",
+										children: COLLAGE_LAYOUTS.map((l) => {
+											const active = state.layout === l.id;
+											return /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: () => commit((p) => ({
+													...p,
+													layout: l.id
+												})),
+												className: `flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${active ? "border-[#1E40AF] bg-blue-50/70 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/10 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-900"}`,
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx(LayoutWireframe, { id: l.id }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "min-w-0",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+														className: "truncate text-xs font-medium",
+														children: l.label
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "truncate text-[10px] opacity-70",
+														children: [
+															l.slots,
+															" photo",
+															l.slots === 1 ? "" : "s"
+														]
+													})]
+												})]
+											}, l.id);
+										})
+									})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+										children: "Canvas Ratio"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "grid grid-cols-5 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-900",
+										children: Object.keys(ASPECT_RATIO_DIMENSIONS).map((ratio) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												aspectRatio: ratio
+											})),
+											className: `rounded-md py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${state.aspectRatio === ratio ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white" : "text-slate-500 hover:text-slate-900 dark:text-slate-400"}`,
+											children: ratio
+										}, ratio))
+									})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "grid grid-cols-2 gap-3",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Spacing" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+											className: "font-mono tabular-nums",
+											children: [state.gap, "px"]
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+										type: "range",
+										min: 0,
+										max: 40,
+										value: state.gap,
+										onChange: (e) => setState((p) => ({
+											...p,
+											gap: Number(e.target.value)
+										})),
+										className: "w-full accent-[#1E40AF]"
+									})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Corners" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+											className: "font-mono tabular-nums",
+											children: [state.radius, "px"]
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+										type: "range",
+										min: 0,
+										max: 36,
+										value: state.radius,
+										onChange: (e) => setState((p) => ({
+											...p,
+											radius: Number(e.target.value)
+										})),
+										className: "w-full accent-[#1E40AF]"
+									})] })]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+										children: "Canvas Background"
+									}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex flex-wrap items-center gap-2",
+										children: [BG_SWATCHES.map((s) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											"aria-label": s.label,
+											title: s.label,
+											onClick: () => commit((p) => ({
+												...p,
+												bgColor: s.hex
+											})),
+											className: `h-7 w-7 rounded-full border transition-transform ${state.bgColor.toLowerCase() === s.hex.toLowerCase() ? "scale-110 border-[#1E40AF] ring-2 ring-[#1E40AF]/30" : "border-slate-300 dark:border-slate-600"}`,
+											style: { backgroundColor: s.hex }
+										}, s.hex)), /* @__PURE__ */ import_jsx_runtime.jsxs("label", {
+											title: "Custom background color",
+											className: "flex h-7 cursor-pointer items-center gap-1 rounded-full border border-slate-300 px-2 text-[10.5px] font-medium text-slate-600 dark:border-slate-700 dark:text-slate-300",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Custom" }), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "color",
+												value: state.bgColor,
+												onChange: (e) => setState((p) => ({
+													...p,
+													bgColor: e.target.value
+												})),
+												className: "h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
+											})]
+										})]
+									})]
+								})
+							] }),
+							activeTab === "adjust" && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "space-y-2",
+									children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+											children: "Filter Presets"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												adjustments: DEFAULT_ADJUSTMENTS
+											})),
+											className: "text-[11px] font-medium text-[#1E40AF] hover:underline dark:text-[#60A5FA]",
+											children: "Reset all"
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "grid grid-cols-2 gap-1.5",
+										children: Object.keys(FILTER_PRESETS).map((presetKey) => {
+											const preset = FILTER_PRESETS[presetKey];
+											const active = state.adjustments.preset === presetKey;
+											return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: () => commit((p) => ({
+													...p,
+													adjustments: {
+														...p.adjustments,
+														preset: presetKey,
+														brightness: preset.brightness,
+														contrast: preset.contrast,
+														saturation: preset.saturation,
+														warmth: preset.warmth,
+														vignette: preset.vignette
+													}
+												})),
+												className: `rounded-lg border px-3 py-2 text-xs font-medium text-left transition-colors ${active ? "border-[#1E40AF] bg-blue-50/70 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/10 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-900"}`,
+												children: preset.label
+											}, presetKey);
+										})
+									})]
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "space-y-3",
+									children: [
+										{
+											key: "brightness",
+											label: "Brightness",
+											min: 50,
+											max: 150,
+											unit: "%"
+										},
+										{
+											key: "contrast",
+											label: "Contrast",
+											min: 50,
+											max: 150,
+											unit: "%"
+										},
+										{
+											key: "saturation",
+											label: "Saturation",
+											min: 0,
+											max: 200,
+											unit: "%"
+										},
+										{
+											key: "warmth",
+											label: "Warmth",
+											min: -50,
+											max: 50,
+											unit: ""
+										},
+										{
+											key: "blur",
+											label: "Soft Blur",
+											min: 0,
+											max: 8,
+											unit: "px"
+										},
+										{
+											key: "vignette",
+											label: "Vignette",
+											min: 0,
+											max: 100,
+											unit: "%"
+										},
+										{
+											key: "rotateDeg",
+											label: "Rotate",
+											min: -180,
+											max: 180,
+											unit: "°"
+										}
+									].map((ctrl) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex justify-between text-[11px] text-slate-500 dark:text-slate-400 mb-1",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: ctrl.label }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+											className: "font-mono tabular-nums",
+											children: [state.adjustments[ctrl.key], ctrl.unit]
+										})]
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+										type: "range",
+										min: ctrl.min,
+										max: ctrl.max,
+										step: ctrl.key === "blur" ? .5 : 1,
+										value: state.adjustments[ctrl.key],
+										onChange: (e) => {
+											const v = Number(e.target.value);
+											setState((p) => ({
+												...p,
+												adjustments: {
+													...p.adjustments,
+													[ctrl.key]: v
+												}
+											}));
+										},
+										className: "w-full accent-[#1E40AF]"
+									})] }, ctrl.key))
+								}),
+								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+									className: "grid grid-cols-4 gap-1.5 pt-1",
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												adjustments: {
+													...p.adjustments,
+													rotateDeg: (p.adjustments.rotateDeg - 90 + 180) % 360 - 180
+												}
+											})),
+											className: "inline-flex flex-col items-center gap-1 rounded-lg border border-slate-200 py-2 text-[10.5px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-900",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(RotateCcw, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "-90°" })]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												adjustments: {
+													...p.adjustments,
+													rotateDeg: (p.adjustments.rotateDeg + 90 + 180) % 360 - 180
+												}
+											})),
+											className: "inline-flex flex-col items-center gap-1 rounded-lg border border-slate-200 py-2 text-[10.5px] font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-900",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(RotateCw, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "+90°" })]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												adjustments: {
+													...p.adjustments,
+													flipH: !p.adjustments.flipH
+												}
+											})),
+											className: `inline-flex flex-col items-center gap-1 rounded-lg border py-2 text-[10.5px] font-medium ${state.adjustments.flipH ? "border-[#1E40AF] bg-blue-50 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/15 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(FlipHorizontal2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Flip H" })]
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => commit((p) => ({
+												...p,
+												adjustments: {
+													...p.adjustments,
+													flipV: !p.adjustments.flipV
+												}
+											})),
+											className: `inline-flex flex-col items-center gap-1 rounded-lg border py-2 text-[10.5px] font-medium ${state.adjustments.flipV ? "border-[#1E40AF] bg-blue-50 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/15 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-300"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(FlipVertical2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Flip V" })]
+										})
+									]
+								})
+							] }),
+							activeTab === "text" && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-2",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+											children: "Text Overlays"
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => {
+												const layer = {
+													id: makeId("txt"),
+													text: "Golden Moment",
+													x: .5,
+													y: .82,
+													size: 56,
+													color: "#FFFFFF",
+													font: "display",
+													boxStyle: "dark",
+													align: "center"
+												};
+												commit((p) => ({
+													...p,
+													textOverlays: [...p.textOverlays, layer]
+												}));
+												setSelectedTextId(layer.id);
+												setSelectedStampId(null);
+											},
+											className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Plus, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Add Text" })]
+										})]
+									}),
+									state.textOverlays.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-xs text-slate-500 dark:text-slate-400",
+										children: "Add a caption, quote, or date stamp and drag it anywhere on the canvas."
+									}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "space-y-1.5",
+										children: state.textOverlays.map((l) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											onClick: () => {
+												setSelectedTextId(l.id);
+												setSelectedStampId(null);
+											},
+											role: "button",
+											tabIndex: 0,
+											onKeyDown: (e) => {
+												if (e.key === "Enter") {
+													setSelectedTextId(l.id);
+													setSelectedStampId(null);
+												}
+											},
+											className: `flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-xs cursor-pointer ${selectedTextId === l.id ? "border-[#1E40AF] bg-blue-50/50 dark:border-[#60A5FA] dark:bg-blue-500/10" : "border-slate-200 dark:border-slate-800"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "truncate font-medium text-slate-800 dark:text-slate-100",
+												children: l.text || "(Empty text)"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												"aria-label": "Delete text layer",
+												onClick: (e) => {
+													e.stopPropagation();
+													commit((p) => ({
+														...p,
+														textOverlays: p.textOverlays.filter((x) => x.id !== l.id)
+													}));
+													if (selectedTextId === l.id) setSelectedTextId(null);
+												},
+												className: "text-slate-400 hover:text-red-600 dark:hover:text-red-400",
+												children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3.5 w-3.5" })
+											})]
+										}, l.id))
+									}),
+									activeText && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
+												rows: 2,
+												value: activeText.text,
+												onChange: (e) => {
+													const v = e.target.value;
+													setState((p) => ({
+														...p,
+														textOverlays: p.textOverlays.map((l) => l.id === activeText.id ? {
+															...l,
+															text: v
+														} : l)
+													}));
+												},
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "grid grid-cols-3 gap-1.5",
+												children: [
+													"display",
+													"sans",
+													"mono"
+												].map((f) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => setState((p) => ({
+														...p,
+														textOverlays: p.textOverlays.map((l) => l.id === activeText.id ? {
+															...l,
+															font: f
+														} : l)
+													})),
+													className: `rounded-md border py-1.5 text-[11px] font-medium ${activeText.font === f ? "border-[#1E40AF] bg-blue-50 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/15 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`,
+													children: f === "display" ? "Serif" : f === "sans" ? "Sans" : "Mono"
+												}, f))
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "grid grid-cols-3 gap-1.5",
+												children: [
+													"none",
+													"dark",
+													"light"
+												].map((b) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => setState((p) => ({
+														...p,
+														textOverlays: p.textOverlays.map((l) => l.id === activeText.id ? {
+															...l,
+															boxStyle: b
+														} : l)
+													})),
+													className: `rounded-md border py-1.5 text-[11px] font-medium ${activeText.boxStyle === b ? "border-[#1E40AF] bg-blue-50 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-blue-500/15 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"}`,
+													children: b === "none" ? "No box" : b === "dark" ? "Dark scrim" : "Light box"
+												}, b))
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex justify-between text-[11px] text-slate-500 mb-1",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Font Size" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums",
+													children: [activeText.size, "px"]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 20,
+												max: 120,
+												value: activeText.size,
+												onChange: (e) => {
+													const sz = Number(e.target.value);
+													setState((p) => ({
+														...p,
+														textOverlays: p.textOverlays.map((l) => l.id === activeText.id ? {
+															...l,
+															size: sz
+														} : l)
+													}));
+												},
+												className: "w-full accent-[#1E40AF]"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "flex flex-wrap items-center gap-2",
+												children: TEXT_COLORS.map((hex) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => setState((p) => ({
+														...p,
+														textOverlays: p.textOverlays.map((l) => l.id === activeText.id ? {
+															...l,
+															color: hex
+														} : l)
+													})),
+													className: `h-6 w-6 rounded-full border ${activeText.color.toLowerCase() === hex.toLowerCase() ? "border-[#1E40AF] ring-2 ring-[#1E40AF]/30" : "border-slate-300 dark:border-slate-600"}`,
+													style: { backgroundColor: hex }
+												}, hex))
+											})
+										]
+									})
+								]
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+										children: "Accent Marks & Frames"
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "flex flex-wrap gap-1.5",
+										children: STAMP_ITEMS.map((item) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => {
+												const s = {
+													id: makeId("stp"),
+													shape: item.shape,
+													x: item.shape === "frame" ? .5 : .82,
+													y: item.shape === "frame" ? .5 : .18,
+													size: item.shape === "frame" ? 40 : 64,
+													color: "#FFFFFF"
+												};
+												commit((p) => ({
+													...p,
+													stamps: [...p.stamps, s]
+												}));
+												setSelectedStampId(s.id);
+												setSelectedTextId(null);
+											},
+											className: "rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
+											children: ["+ ", item.label]
+										}, item.shape))
+									}),
+									activeStamp && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center justify-between gap-2 pt-2",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 24,
+												max: 160,
+												value: activeStamp.size,
+												onChange: (e) => {
+													const sz = Number(e.target.value);
+													setState((p) => ({
+														...p,
+														stamps: p.stamps.map((s) => s.id === activeStamp.id ? {
+															...s,
+															size: sz
+														} : s)
+													}));
+												},
+												className: "flex-1 accent-[#1E40AF]"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "color",
+												value: activeStamp.color,
+												onChange: (e) => {
+													const c = e.target.value;
+													setState((p) => ({
+														...p,
+														stamps: p.stamps.map((s) => s.id === activeStamp.id ? {
+															...s,
+															color: c
+														} : s)
+													}));
+												},
+												className: "h-7 w-7 cursor-pointer rounded border border-slate-300 bg-transparent p-0"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												"aria-label": "Remove mark",
+												onClick: () => {
+													commit((p) => ({
+														...p,
+														stamps: p.stamps.filter((s) => s.id !== activeStamp.id)
+													}));
+													setSelectedStampId(null);
+												},
+												className: "rounded-md p-1.5 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10",
+												children: /* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3.5 w-3.5" })
+											})
+										]
+									})
+								]
+							})] }),
+							activeTab === "music" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-4",
+								children: [
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "flex items-center justify-between gap-2",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+												className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+												children: "Viral & Latest in Asia"
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: () => void fetchViralAsiaMusic(musicRegion, musicSuggestions.length > 0),
+												disabled: musicLoading,
+												className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]",
+												children: [musicLoading ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: musicLoading ? "Finding…" : musicSuggestions.length > 0 ? "Refresh" : "Suggest Songs" })]
+											})]
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("select", {
+											"aria-label": "Asia music region",
+											value: musicRegion,
+											onChange: (e) => {
+												const next = e.target.value;
+												setMusicRegion(next);
+												fetchViralAsiaMusic(next, false);
+											},
+											className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100",
+											children: ASIA_MUSIC_REGIONS.map((region) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+												value: region,
+												children: region
+											}, region))
+										})]
+									}),
+									musicError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+										children: musicError
+									}),
+									musicLoading && musicSuggestions.length === 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin text-[#1E40AF] dark:text-[#60A5FA]" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", { children: [
+											"Searching the latest viral songs across ",
+											musicRegion,
+											"…"
+										] })]
+									}),
+									musicSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-2",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Trending picks matched to your picture" }), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+													type: "button",
+													onClick: () => void fetchViralAsiaMusic(musicRegion, true),
+													disabled: musicLoading,
+													className: "inline-flex items-center gap-1 font-medium text-[#1E40AF] hover:underline disabled:opacity-50 dark:text-[#60A5FA]",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx(RefreshCw, { className: `h-3 w-3 ${musicLoading ? "animate-spin" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "More" })]
+												})]
+											}),
+											musicSuggestions.map((track) => {
+												const isAttached = soundtrack?.title === track.title && soundtrack?.artist === track.artist;
+												const isPlaying = previewKey === track.key;
+												return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: `rounded-lg border p-2.5 space-y-2 transition-colors ${isAttached ? "border-[#1E40AF] bg-blue-50/40 dark:border-[#60A5FA] dark:bg-blue-500/10" : "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950/60"}`,
+													children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-2.5",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "h-10 w-10 shrink-0 overflow-hidden rounded-md bg-slate-200 dark:bg-slate-800 flex items-center justify-center",
+															children: track.artworkUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
+																src: track.artworkUrl,
+																alt: track.title,
+																referrerPolicy: "no-referrer",
+																className: "h-full w-full object-cover"
+															}) : /* @__PURE__ */ import_jsx_runtime.jsx(Music2, { className: "h-4 w-4 text-slate-400" })
+														}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+															className: "min-w-0 flex-1",
+															children: [
+																/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "truncate text-xs font-semibold text-slate-900 dark:text-slate-100",
+																	children: track.title
+																}),
+																/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+																	className: "truncate text-[11px] text-slate-500 dark:text-slate-400",
+																	children: [track.artist, track.region ? ` · ${track.region}` : ""]
+																}),
+																track.vibe && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+																	className: "truncate text-[10.5px] text-slate-400 dark:text-slate-500",
+																	children: track.vibe
+																})
+															]
+														})]
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1.5",
+														children: [
+															track.previewUrl && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																type: "button",
+																onClick: () => void toggleAudition(track),
+																className: "inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
+																children: [isPlaying ? /* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "h-3 w-3" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isPlaying ? "Stop" : "Preview" })]
+															}),
+															/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+																type: "button",
+																onClick: () => handleAttachTrack(track),
+																className: `inline-flex flex-1 items-center justify-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${isAttached ? "bg-emerald-600 text-white" : "bg-[#1E40AF] text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]"}`,
+																children: [isAttached && /* @__PURE__ */ import_jsx_runtime.jsx(Check, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: isAttached ? "Attached" : "Use Song" })]
+															}),
+															(track.trackViewUrl || track.sourceUrl) && /* @__PURE__ */ import_jsx_runtime.jsx("a", {
+																href: track.trackViewUrl || track.sourceUrl,
+																target: "_blank",
+																rel: "noopener noreferrer",
+																"aria-label": `Open ${track.title}`,
+																className: "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-400",
+																children: /* @__PURE__ */ import_jsx_runtime.jsx(ExternalLink, { className: "h-3 w-3" })
+															})
+														]
+													})]
+												}, track.key);
+											}),
+											musicSources.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "pt-1 text-[10.5px] text-slate-400 dark:text-slate-500 space-y-0.5",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", { children: "Verified chart sources:" }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+													className: "flex flex-wrap gap-x-2 gap-y-0.5",
+													children: musicSources.slice(0, 3).map((s, idx) => /* @__PURE__ */ import_jsx_runtime.jsx("a", {
+														href: s.url,
+														target: "_blank",
+														rel: "noopener noreferrer",
+														className: "underline hover:text-slate-600 dark:hover:text-slate-300 truncate max-w-[200px]",
+														children: s.title || `Source ${idx + 1}`
+													}, s.url))
+												})]
+											})
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("form", {
+										onSubmit: handleSearchMusic,
+										className: "space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+												children: "Search Any Song"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex gap-1.5",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "relative flex-1",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx(Search, { className: "pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+														type: "text",
+														value: musicSearch,
+														onChange: (e) => setMusicSearch(e.target.value),
+														placeholder: "Artist or song title…",
+														className: "w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-2.5 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+													})]
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "submit",
+													disabled: searchingMusic,
+													className: "rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200",
+													children: searchingMusic ? "…" : "Find"
+												})]
+											}),
+											searchResults.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "space-y-1.5 max-h-48 overflow-y-auto pt-1",
+												children: searchResults.map((track) => /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+													className: "flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-800",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "min-w-0",
+														children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "truncate text-[11.5px] font-medium text-slate-800 dark:text-slate-100",
+															children: track.title
+														}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+															className: "truncate text-[10.5px] text-slate-500",
+															children: track.artist
+														})]
+													}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+														className: "flex items-center gap-1 shrink-0",
+														children: [track.previewUrl && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															onClick: () => void toggleAudition(track),
+															"aria-label": `Preview ${track.title}`,
+															className: "rounded p-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800",
+															children: previewKey === track.key ? /* @__PURE__ */ import_jsx_runtime.jsx(Pause, { className: "h-3.5 w-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Play, { className: "h-3.5 w-3.5" })
+														}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+															type: "button",
+															onClick: () => handleAttachTrack(track),
+															className: "rounded bg-[#1E40AF] px-2 py-1 text-[10.5px] font-medium text-white hover:bg-[#1E3A8A]",
+															children: "Use"
+														})]
+													})]
+												}, track.key))
+											})
+										]
+									}),
+									soundtrack && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-800",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "text-xs font-semibold text-slate-800 dark:text-slate-200",
+												children: "Playback Settings"
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex justify-between text-[11px] text-slate-500 mb-1",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "inline-flex items-center gap-1",
+													children: [/* @__PURE__ */ import_jsx_runtime.jsx(Volume2, { className: "h-3 w-3" }), " Volume"]
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums",
+													children: [Math.round((soundtrack.volume ?? .75) * 100), "%"]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 0,
+												max: 1,
+												step: .05,
+												value: soundtrack.volume ?? .75,
+												onChange: (e) => setSoundtrack((prev) => prev ? {
+													...prev,
+													volume: Number(e.target.value)
+												} : prev),
+												className: "w-full accent-[#1E40AF]"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex justify-between text-[11px] text-slate-500 mb-1",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Start clip at" }), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums",
+													children: ["0:", String(soundtrack.startSec ?? 0).padStart(2, "0")]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 0,
+												max: 25,
+												value: soundtrack.startSec ?? 0,
+												onChange: (e) => setSoundtrack((prev) => prev ? {
+													...prev,
+													startSec: Number(e.target.value)
+												} : prev),
+												className: "w-full accent-[#1E40AF]"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("label", {
+												className: "flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+													type: "checkbox",
+													checked: soundtrack.loop !== false,
+													onChange: (e) => setSoundtrack((prev) => prev ? {
+														...prev,
+														loop: e.target.checked
+													} : prev),
+													className: "rounded accent-[#1E40AF]"
+												}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Loop music while viewing picture" })]
+											})
+										]
+									})
+								]
+							}),
+							activeTab === "post" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-3.5",
+								children: [
+									publishError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+										children: publishError
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-1.5",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between gap-2",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+													htmlFor: "studio-title-input",
+													className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+													children: "Title"
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+													type: "button",
+													onClick: handleSuggestTitles,
+													disabled: titleAiBusy,
+													className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-[#1E40AF] hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]",
+													children: [titleAiBusy ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Suggest with AI" })]
+												})]
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												id: "studio-title-input",
+												type: "text",
+												value: title,
+												onChange: (e) => setTitle(e.target.value),
+												placeholder: "e.g., Manila Sunset Weekend",
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+											}),
+											titleAiError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+												className: "text-[11px] text-red-600 dark:text-red-400",
+												children: titleAiError
+											}),
+											titleSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "flex flex-wrap gap-1.5",
+												children: titleSuggestions.map((s, idx) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => {
+														setTitle(s);
+														setTitleSuggestions([]);
+													},
+													className: "rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200",
+													children: s
+												}, `${idx}-${s}`))
+											})
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-1.5",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between gap-2",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+													htmlFor: "studio-caption-input",
+													className: "text-xs font-medium text-slate-600 dark:text-slate-400",
+													children: "Caption"
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+													type: "button",
+													onClick: handleSuggestCaptions,
+													disabled: captionAiBusy,
+													className: "inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-[#1E40AF] hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD]",
+													children: [captionAiBusy ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3 w-3 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-3 w-3" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Suggest with AI" })]
+												})]
+											}),
+											/* @__PURE__ */ import_jsx_runtime.jsx("textarea", {
+												id: "studio-caption-input",
+												rows: 2,
+												value: caption,
+												onChange: (e) => setCaption(e.target.value),
+												placeholder: "Story behind this edited memory…",
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+											}),
+											captionAiError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+												className: "text-[11px] text-red-600 dark:text-red-400",
+												children: captionAiError
+											}),
+											captionSuggestions.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+												className: "space-y-1",
+												children: captionSuggestions.map((s, idx) => /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+													type: "button",
+													onClick: () => {
+														setCaption(s);
+														setCaptionSuggestions([]);
+													},
+													className: "block w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-left text-[11px] text-slate-700 hover:border-[#1E40AF] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200",
+													children: s
+												}, `${idx}-${s.slice(0, 10)}`))
+											})
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-2 gap-2.5",
+										children: [
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+												className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
+												children: "Date"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "date",
+												value: capturedAt,
+												onChange: (e) => setCapturedAt(e.target.value),
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+												className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
+												children: "Album"
+											}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
+												value: albumId,
+												onChange: (e) => setAlbumId(e.target.value),
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("option", {
+													value: "",
+													children: "Unassigned"
+												}), albums.map((a) => /* @__PURE__ */ import_jsx_runtime.jsx("option", {
+													value: a.id,
+													children: a.title
+												}, a.id))]
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+												className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
+												children: "Location"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "text",
+												value: location,
+												onChange: (e) => setLocation(e.target.value),
+												placeholder: "City or landmark",
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+											})] }),
+											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+												className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
+												children: "Mood"
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "text",
+												value: mood,
+												onChange: (e) => setMood(e.target.value),
+												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+											})] })
+										]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+										className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
+										children: "Tags"
+									}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+										type: "text",
+										value: tagsText,
+										onChange: (e) => setTagsText(e.target.value),
+										placeholder: "collage, weekend, sunset",
+										className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+									})] }),
+									people.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+										className: "flex flex-wrap gap-1.5",
+										children: people.map((p) => {
+											const active = personIds.includes(p.id);
+											return /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+												type: "button",
+												onClick: () => setPersonIds((prev) => prev.includes(p.id) ? prev.filter((x) => x !== p.id) : [...prev, p.id]),
+												className: `rounded-md border px-2.5 py-1 text-[11px] font-medium ${active ? "border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-400"}`,
+												children: p.name
+											}, p.id);
+										})
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 flex items-center justify-between gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "truncate",
+											children: soundtrack ? `Music: ${soundtrack.title} — ${soundtrack.artist}` : "No music attached yet"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => setActiveTab("music"),
+											className: "font-medium text-[#1E40AF] hover:underline shrink-0 dark:text-[#60A5FA]",
+											children: soundtrack ? "Change" : "Add Song"
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: handlePublish,
+										disabled: publishing,
+										className: "flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
+										children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-4 w-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? "Publishing to Main Page…" : "Publish to Main Webpage" })]
+									})
+								]
+							})
+						]
+					})]
+				})]
+			}),
+			archivePickerOpen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				className: "fixed inset-0 z-50 flex items-center justify-center p-4",
+				children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+					type: "button",
+					"aria-label": "Close archive picker",
+					onClick: () => setArchivePickerOpen(false),
+					className: "fixed inset-0 bg-slate-950/60 backdrop-blur-[1px]"
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "relative z-10 w-full max-w-2xl max-h-[82vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-5 space-y-4 dark:border-slate-800 dark:bg-[#0F172A]",
+					children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "flex items-center justify-between gap-3",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx("h3", {
+							className: "font-[family-name:var(--font-display)] text-lg font-semibold text-slate-900 dark:text-slate-100",
+							children: "Choose Photo from Archive"
+						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+							type: "button",
+							onClick: () => setArchivePickerOpen(false),
+							"aria-label": "Close",
+							className: "rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800",
+							children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-4 w-4" })
+						})]
+					}), archivePhotos.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "py-8 text-center text-xs text-slate-500",
+						children: "No archive photos available yet. Upload photos from your device instead."
+					}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+						className: "grid grid-cols-2 sm:grid-cols-3 gap-3",
+						children: archivePhotos.map((m) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: () => void handleAddArchiveMemory(m),
+							className: "group overflow-hidden rounded-lg border border-slate-200 text-left hover:border-[#1E40AF] dark:border-slate-800 dark:hover:border-[#60A5FA]",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(ArchiveThumb, { mem: m }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "truncate px-2 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200",
+								children: m.title
+							})]
+						}, m.id))
+					})]
+				})]
+			})
+		]
+	});
+}
+function ArchiveThumb({ mem }) {
+	const direct = resolveAssetKey(mem.assetKey, mem.id);
+	const [src, setSrc] = import_react.useState(direct);
+	import_react.useEffect(() => {
+		let active = true;
+		if (direct) {
+			setSrc(direct);
+			return;
+		}
+		(async () => {
+			const local = await loadThumbnail(mem.id);
+			if (active && local) {
+				setSrc(local);
+				return;
+			}
+			const cloud = await loadPublicThumbnail(mem.id);
+			if (active && cloud) setSrc(cloud);
+		})();
+		return () => {
+			active = false;
+		};
+	}, [mem.id, direct]);
+	return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+		className: "aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden",
+		children: src ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
+			src,
+			alt: mem.title,
+			referrerPolicy: "no-referrer",
+			className: "h-full w-full object-cover group-hover:scale-105 transition-transform"
+		}) : null
+	});
+}
 // src/App.tsx
 var STORAGE_KEYS = {
 	memories: "jam_junnel_memories_v1",
@@ -93243,6 +96778,7 @@ function App() {
 	const [calendarDayKey, setCalendarDayKey] = import_react.useState(() => (/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
 	const [appMode, setAppMode] = import_react.useState("public");
 	const [activeView, setActiveView] = import_react.useState("dashboard");
+	const [studioSeedMemory, setStudioSeedMemory] = import_react.useState(null);
 	const [timeRange, setTimeRange] = import_react.useState("all");
 	const [filters, setFilters] = import_react.useState(DEFAULT_FILTERS);
 	const [displayMode, setDisplayMode] = import_react.useState("grid");
@@ -93520,21 +97056,23 @@ function App() {
 	const filteredMemories = import_react.useMemo(() => filterAndSortMemories(memories, filters), [memories, filters]);
 	const activeMemory = import_react.useMemo(() => memories.find((m) => m.id === activeMemoryId) || null, [memories, activeMemoryId]);
 	const unbackedCount = import_react.useMemo(() => memories.filter((m) => !m.cloudSynced).length, [memories]);
-	const handleCreateMemory = async (mem, thumbDataUrl, videoFile) => {
+	const handleCreateMemory = async (mem, thumbDataUrl, mediaBlob) => {
 		let chunkCount = 0;
 		let hasCloudVideoChunks = false;
 		if (thumbDataUrl) saveThumbnail(mem.id, thumbDataUrl).catch(() => {});
+		if (mediaBlob && mem.mediaType === "photo") saveMediaBlob(mem.id, mediaBlob).catch(() => {});
 		if (deletedMemoryIdsRef.current.has(mem.id)) {
 			deletedMemoryIdsRef.current.delete(mem.id);
 			try {
 				localStorage.setItem(STORAGE_KEYS.deletedMemoryIds, JSON.stringify(Array.from(deletedMemoryIdsRef.current).slice(-500)));
 			} catch {}
 		}
-		if (isAuthorizedAdmin && videoFile && videoFile.size <= 4194304) try {
-			chunkCount = await publishAdminVideoChunks(mem.id, videoFile, mem.mimeType);
+		if (isAuthorizedAdmin && mediaBlob && mediaBlob.size <= 4194304) try {
+			chunkCount = await publishAdminVideoChunks(mem.id, mediaBlob, mem.mimeType);
 			hasCloudVideoChunks = chunkCount > 0;
 		} catch {
-			showToast(`Could not sync video clip for "${mem.title}". Poster image will still publish.`);
+			const kindLabel = mem.mediaType === "video" ? "video clip" : "HD photo";
+			showToast(`Could not sync ${kindLabel} for "${mem.title}". Preview image will still publish.`);
 		}
 		const pendingRecord = {
 			...mem,
@@ -93560,6 +97098,19 @@ function App() {
 			showToast(`Saved "${mem.title}" safely on this device. It will auto-sync when online.`);
 		}
 		else showToast(`Added "${mem.title}" to archive.`);
+	};
+	const handlePublishStudioMemory = async (mem, thumbDataUrl, hdBlob) => {
+		assertAdminStudioAccess(isAuthorizedAdmin, "publish edited photos, collages, or music to the webpage");
+		await handleCreateMemory(mem, thumbDataUrl, hdBlob);
+	};
+	const handleOpenInStudio = (mem) => {
+		if (!isAuthorizedAdmin) {
+			setLoginOpen(true);
+			showToast("Only authorized admins can open the Creative Studio.");
+			return;
+		}
+		setStudioSeedMemory(mem);
+		setActiveView("studio");
 	};
 	const handleSaveHolidayConfig = async (next) => {
 		if (!isAuthorizedAdmin) {
@@ -94206,6 +97757,17 @@ function App() {
 							onExportJson: handleExportJson,
 							onOpenMemory: (m) => setActiveMemoryId(m.id)
 						}),
+						activeView === "studio" && /* @__PURE__ */ import_jsx_runtime.jsx(StudioView, {
+							memories,
+							albums,
+							people,
+							isAuthorizedAdmin,
+							seedMemory: studioSeedMemory,
+							onClearSeed: () => setStudioSeedMemory(null),
+							onOpenLogin: () => setLoginOpen(true),
+							onPublish: handlePublishStudioMemory,
+							onViewPublicSite: () => setAppMode("public")
+						}),
 						activeView === "memories" && /* @__PURE__ */ import_jsx_runtime.jsx(MemoriesView, {
 							memories: filteredMemories,
 							allMemoriesCount: memories.length,
@@ -94318,7 +97880,8 @@ function App() {
 				people,
 				onClose: () => setActiveMemoryId(null),
 				onUpdate: handleUpdateMemory,
-				onDelete: handleDeleteMemory
+				onDelete: handleDeleteMemory,
+				onOpenInStudio: isAuthorizedAdmin ? handleOpenInStudio : void 0
 			}, activeMemory?.id || "closed"),
 			/* @__PURE__ */ import_jsx_runtime.jsx(UploadModal, {
 				open: uploadOpen,

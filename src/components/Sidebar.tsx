@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Sparkles,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { NavView } from '../types';
@@ -36,6 +37,7 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'studio', label: 'Creative Studio', icon: Wand2 },
   { id: 'memories', label: 'Memories', icon: Images },
   { id: 'albums', label: 'Albums', icon: FolderKanban },
   { id: 'people', label: 'People', icon: Users },

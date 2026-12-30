@@ -61,6 +61,30 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    function isValidSoundtrack(st) {
+      return st == null || (
+        st is map &&
+        st.keys().hasAll(['title', 'artist']) &&
+        st.keys().hasOnly([
+          'title', 'artist', 'region', 'vibe', 'previewUrl',
+          'artworkUrl', 'trackViewUrl', 'sourceUrl', 'volume',
+          'startSec', 'loop', 'displayStyle'
+        ]) &&
+        isBoundedString(st.title, 1, 140) &&
+        isBoundedString(st.artist, 1, 140) &&
+        isOptionalBoundedString(st, 'region', 80) &&
+        isOptionalBoundedString(st, 'vibe', 220) &&
+        isOptionalBoundedString(st, 'previewUrl', 1000) &&
+        isOptionalBoundedString(st, 'artworkUrl', 1000) &&
+        isOptionalBoundedString(st, 'trackViewUrl', 1000) &&
+        isOptionalBoundedString(st, 'sourceUrl', 1000) &&
+        (!('volume' in st) || (st.volume is number && st.volume >= 0 && st.volume <= 1)) &&
+        (!('startSec' in st) || (st.startSec is number && st.startSec >= 0 && st.startSec <= 30)) &&
+        (!('loop' in st) || st.loop is bool) &&
+        (!('displayStyle' in st) || st.displayStyle in ['card', 'minimal', 'ambient'])
+      );
+    }
+
     function isValidMemory(data) {
       return data.keys().hasAll(['id', 'title', 'mediaType', 'assetKey', 'isFavorite', 'cloudSynced', 'createdAtMs', 'updatedAtMs']) &&
         data.keys().hasOnly([
@@ -69,7 +93,7 @@ service cloud.firestore {
           'faces', 'isFavorite', 'durationSec', 'sizeBytes', 'width', 'height',
           'cameraLabel', 'exifSummary', 'assetKey', 'isMotionReel', 'reelFrames',
           'hasCloudThumb', 'cloudSynced', 'hasCloudVideoChunks',
-          'cloudVideoChunkCount', 'checksum', 'createdAtMs', 'updatedAtMs'
+          'cloudVideoChunkCount', 'checksum', 'soundtrack', 'createdAtMs', 'updatedAtMs'
         ]) &&
         isValidId(data.id) &&
         isBoundedString(data.title, 1, 200) &&
@@ -97,6 +121,7 @@ service cloud.firestore {
         (!('hasCloudThumb' in data) || data.hasCloudThumb is bool) &&
         (!('hasCloudVideoChunks' in data) || data.hasCloudVideoChunks is bool) &&
         (!('cloudVideoChunkCount' in data) || (data.cloudVideoChunkCount is number && data.cloudVideoChunkCount >= 0)) &&
+        (!('soundtrack' in data) || isValidSoundtrack(data.soundtrack)) &&
         data.isFavorite is bool &&
         data.cloudSynced is bool &&
         data.createdAtMs is number && data.createdAtMs >= 0 &&

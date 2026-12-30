@@ -66,10 +66,18 @@ export function UploadModal({
   const skipNextSearchRef = useRef(false);
   const locationBoxRef = useRef<HTMLDivElement | null>(null);
 
+  // AI title suggestions state (admin upload modal)
+  const [titleAiBusy, setTitleAiBusy] = useState(false);
+  const [titleAiError, setTitleAiError] = useState<string | null>(null);
+  const [titleAiSuggestions, setTitleAiSuggestions] = useState<string[]>([]);
+
   // AI caption suggestions state
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
+
+  // Cache compressed image / extracted video poster frame per selected File
+  const previewCacheRef = useRef<{ file: File; dataUrl: string } | null>(null);
 
   useEffect(() => {
     if (!locationMenuOpen) return;
@@ -188,19 +196,77 @@ export function UploadModal({
     );
   };
 
+  const getMediaPreviewDataUrl = async (): Promise<string | undefined> => {
+    if (!file) return undefined;
+    if (previewCacheRef.current?.file === file) {
+      return previewCacheRef.current.dataUrl;
+    }
+    try {
+      let dataUrl: string | undefined;
+      if (file.type.startsWith('image/')) {
+        const preview = await compressImageToDataUrl(file, 512, 0.65);
+        dataUrl = preview.dataUrl;
+      } else if (file.type.startsWith('video/')) {
+        const poster = await extractVideoPoster(file);
+        dataUrl = poster.dataUrl;
+      }
+      if (dataUrl) {
+        previewCacheRef.current = { file, dataUrl };
+      }
+      return dataUrl;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const handleSuggestTitles = async () => {
+    setTitleAiBusy(true);
+    setTitleAiError(null);
+    try {
+      const imageDataUrl = await getMediaPreviewDataUrl();
+      const res = await fetch('/api/ai/suggest-titles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl,
+          fileName: file?.name,
+          mediaType: file?.type.startsWith('video/') ? 'video' : 'photo',
+          location,
+          mood,
+          tags: tagsText,
+          capturedAt,
+          existingTitle: title,
+          caption,
+          avoidTitles: titleAiSuggestions,
+        }),
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        throw new Error('AI title suggestions require the app server with Gemini configured.');
+      }
+      const data = (await res.json()) as { suggestions?: string[]; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not generate title suggestions right now.');
+      }
+      const items = Array.isArray(data.suggestions)
+        ? data.suggestions.filter((s) => typeof s === 'string' && s.trim().length > 0)
+        : [];
+      if (items.length === 0) {
+        throw new Error('No title suggestions returned. Please try again.');
+      }
+      setTitleAiSuggestions(items);
+    } catch (err: any) {
+      setTitleAiError(err?.message || 'Could not generate title suggestions right now.');
+    } finally {
+      setTitleAiBusy(false);
+    }
+  };
+
   const handleSuggestCaptions = async () => {
     setAiBusy(true);
     setAiError(null);
     try {
-      let imageDataUrl: string | undefined;
-      if (file && file.type.startsWith('image/')) {
-        try {
-          const preview = await compressImageToDataUrl(file, 512, 0.65);
-          imageDataUrl = preview.dataUrl;
-        } catch {
-          imageDataUrl = undefined;
-        }
-      }
+      const imageDataUrl = await getMediaPreviewDataUrl();
       const res = await fetch('/api/ai/suggest-captions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -247,6 +313,9 @@ export function UploadModal({
     setLocationMenuOpen(false);
     setLocationError(null);
     setSelectedCoords(null);
+    previewCacheRef.current = null;
+    setTitleAiSuggestions([]);
+    setTitleAiError(null);
     setAiSuggestions([]);
     setAiError(null);
   };
@@ -380,7 +449,15 @@ export function UploadModal({
             type="file"
             accept="image/*,video/*"
             className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
+            onChange={(e) => {
+              const nextFile = e.target.files?.[0] || null;
+              setFile(nextFile);
+              previewCacheRef.current = null;
+              setTitleAiSuggestions([]);
+              setTitleAiError(null);
+              setAiSuggestions([]);
+              setAiError(null);
+            }}
           />
         </label>
 
@@ -393,17 +470,88 @@ export function UploadModal({
         {error && <p className="text-xs text-red-600 dark:text-red-400">{error}</p>}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-              Title
-            </label>
+          <div className="sm:col-span-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="memory-title-input"
+                className="text-xs font-medium text-slate-600 dark:text-slate-400"
+              >
+                Title
+              </label>
+              {!privateMode && (
+                <button
+                  type="button"
+                  onClick={handleSuggestTitles}
+                  disabled={titleAiBusy}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-[#1E40AF] transition-colors hover:bg-blue-100 disabled:opacity-60 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-[#93C5FD] dark:hover:bg-blue-500/20"
+                >
+                  {titleAiBusy ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3" />
+                  )}
+                  <span>{titleAiBusy ? 'Generating…' : 'Suggest with AI'}</span>
+                </button>
+              )}
+            </div>
             <input
+              id="memory-title-input"
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g., Late Afternoon Harbor Walk"
               className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             />
+            {!privateMode && titleAiError && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                {titleAiError}
+              </p>
+            )}
+            {!privateMode && titleAiSuggestions.length > 0 && (
+              <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-700/80 dark:bg-slate-900/60">
+                <div className="flex items-center justify-between gap-2 px-1">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    {file
+                      ? `Inspired by your ${file.type.startsWith('video/') ? 'video' : 'photo'} — tap to use`
+                      : 'Tap a title to use it'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleSuggestTitles}
+                      disabled={titleAiBusy}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline disabled:opacity-60 dark:text-[#60A5FA]"
+                    >
+                      <RefreshCw className={`h-3 w-3 ${titleAiBusy ? 'animate-spin' : ''}`} />
+                      <span>More</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Hide title suggestions"
+                      onClick={() => setTitleAiSuggestions([])}
+                      className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {titleAiSuggestions.map((suggestion, idx) => (
+                    <button
+                      key={`${idx}-${suggestion.slice(0, 12)}`}
+                      type="button"
+                      onClick={() => {
+                        setTitle(suggestion);
+                        setTitleAiSuggestions([]);
+                      }}
+                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-left text-xs font-medium text-slate-700 transition-colors hover:border-[#1E40AF] hover:bg-blue-50/50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-[#60A5FA] dark:hover:bg-blue-500/10"
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div>

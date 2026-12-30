@@ -20,6 +20,7 @@ interface TopHeaderProps {
 
 const VIEW_LABELS: Record<NavView, { short: string; full: string }> = {
   dashboard: { short: 'Overview', full: 'Overview & Analytics' },
+  studio: { short: 'Studio', full: 'Creative Studio' },
   memories: { short: 'Memories', full: 'Memories Library' },
   albums: { short: 'Albums', full: 'Albums' },
   people: { short: 'People', full: 'People & Recognition' },

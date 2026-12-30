@@ -11,6 +11,7 @@ import {
   SlidersHorizontal,
   Sun,
   Users,
+  Wand2,
 } from 'lucide-react';
 import type { Memory, NavView } from '../types';
 
@@ -51,6 +52,7 @@ export function CommandPalette({
 
   const actions = [
     { id: 'nav_dash', label: 'Go to Overview & Analytics', icon: LayoutDashboard, run: () => onNavigate('dashboard') },
+    { id: 'nav_studio', label: 'Open Creative Studio (Collage & Music)', icon: Wand2, run: () => onNavigate('studio') },
     { id: 'nav_mem', label: 'Go to Memories Library', icon: Images, run: () => onNavigate('memories') },
     { id: 'nav_alb', label: 'Go to Albums', icon: FolderKanban, run: () => onNavigate('albums') },
     { id: 'nav_ppl', label: 'Go to People & Recognition', icon: Users, run: () => onNavigate('people') },

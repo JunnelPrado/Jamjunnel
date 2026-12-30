@@ -86,6 +86,7 @@ import {
   loadArchiveSnapshot,
   loadThumbnail,
   saveArchiveSnapshot,
+  saveMediaBlob,
   saveThumbnail,
 } from './lib/mediaVault';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -105,6 +106,8 @@ import { PublicArchiveView } from './components/PublicArchiveView';
 import { PublicLightboxModal } from './components/PublicLightboxModal';
 import { HolidayGlideLayer } from './components/HolidayGlideLayer';
 import { HolidayAdminView } from './components/HolidayAdminView';
+import { StudioView } from './components/StudioView';
+import { assertAdminStudioAccess } from './utils/studio';
 
 const STORAGE_KEYS = {
   memories: 'jam_junnel_memories_v1',
@@ -212,6 +215,7 @@ export default function App() {
 
   const [appMode, setAppMode] = useState<'public' | 'admin'>('public');
   const [activeView, setActiveView] = useState<NavView>('dashboard');
+  const [studioSeedMemory, setStudioSeedMemory] = useState<Memory | null>(null);
   const [timeRange, setTimeRange] = useState<TimeRangeKey>('all');
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [displayMode, setDisplayMode] = useState<MemoriesDisplayMode>('grid');
@@ -603,7 +607,7 @@ export default function App() {
   const handleCreateMemory = async (
     mem: Memory,
     thumbDataUrl?: string,
-    videoFile?: File
+    mediaBlob?: Blob
   ) => {
     let chunkCount = 0;
     let hasCloudVideoChunks = false;
@@ -611,6 +615,11 @@ export default function App() {
     // Persist a durable local thumbnail copy immediately so updates/offline retries never lose it
     if (thumbDataUrl) {
       void saveThumbnail(mem.id, thumbDataUrl).catch(() => {});
+    }
+
+    // Persist full-resolution HD photo blob locally for instant crisp viewing
+    if (mediaBlob && mem.mediaType === 'photo') {
+      void saveMediaBlob(mem.id, mediaBlob).catch(() => {});
     }
 
     if (deletedMemoryIdsRef.current.has(mem.id)) {
@@ -623,12 +632,13 @@ export default function App() {
       } catch {}
     }
 
-    if (isAuthorizedAdmin && videoFile && videoFile.size <= MAX_CLOUD_VIDEO_BYTES) {
+    if (isAuthorizedAdmin && mediaBlob && mediaBlob.size <= MAX_CLOUD_VIDEO_BYTES) {
       try {
-        chunkCount = await publishAdminVideoChunks(mem.id, videoFile, mem.mimeType);
+        chunkCount = await publishAdminVideoChunks(mem.id, mediaBlob, mem.mimeType);
         hasCloudVideoChunks = chunkCount > 0;
       } catch {
-        showToast(`Could not sync video clip for "${mem.title}". Poster image will still publish.`);
+        const kindLabel = mem.mediaType === 'video' ? 'video clip' : 'HD photo';
+        showToast(`Could not sync ${kindLabel} for "${mem.title}". Preview image will still publish.`);
       }
     }
 
@@ -655,6 +665,25 @@ export default function App() {
     } else {
       showToast(`Added "${mem.title}" to archive.`);
     }
+  };
+
+  const handlePublishStudioMemory = async (
+    mem: Memory,
+    thumbDataUrl: string,
+    hdBlob?: Blob
+  ) => {
+    assertAdminStudioAccess(isAuthorizedAdmin, 'publish edited photos, collages, or music to the webpage');
+    await handleCreateMemory(mem, thumbDataUrl, hdBlob);
+  };
+
+  const handleOpenInStudio = (mem: Memory) => {
+    if (!isAuthorizedAdmin) {
+      setLoginOpen(true);
+      showToast('Only authorized admins can open the Creative Studio.');
+      return;
+    }
+    setStudioSeedMemory(mem);
+    setActiveView('studio');
   };
 
   const handleSaveHolidayConfig = async (next: HolidayConfig) => {
@@ -1389,6 +1418,20 @@ export default function App() {
               />
             )}
 
+            {activeView === 'studio' && (
+              <StudioView
+                memories={memories}
+                albums={albums}
+                people={people}
+                isAuthorizedAdmin={isAuthorizedAdmin}
+                seedMemory={studioSeedMemory}
+                onClearSeed={() => setStudioSeedMemory(null)}
+                onOpenLogin={() => setLoginOpen(true)}
+                onPublish={handlePublishStudioMemory}
+                onViewPublicSite={() => setAppMode('public')}
+              />
+            )}
+
             {activeView === 'memories' && (
               <MemoriesView
                 memories={filteredMemories}
@@ -1516,6 +1559,7 @@ export default function App() {
           onClose={() => setActiveMemoryId(null)}
           onUpdate={handleUpdateMemory}
           onDelete={handleDeleteMemory}
+          onOpenInStudio={isAuthorizedAdmin ? handleOpenInStudio : undefined}
         />
 
         <UploadModal

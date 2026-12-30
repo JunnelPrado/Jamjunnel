@@ -1,6 +1,6 @@
 export type MediaType = 'photo' | 'video';
 export type AlbumCategory = 'travel' | 'everyday' | 'milestones' | 'video-reels';
-export type NavView = 'dashboard' | 'memories' | 'albums' | 'people' | 'holiday' | 'access';
+export type NavView = 'dashboard' | 'studio' | 'memories' | 'albums' | 'people' | 'holiday' | 'access';
 
 export type HolidayStickerType =
   | 'tree'
@@ -115,8 +115,24 @@ export interface Memory {
   hasCloudVideoChunks?: boolean;
   cloudVideoChunkCount?: number;
   checksum: string;
+  soundtrack?: MemorySoundtrack | null;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export interface MemorySoundtrack {
+  title: string;
+  artist: string;
+  region?: string;
+  vibe?: string;
+  previewUrl?: string;
+  artworkUrl?: string;
+  trackViewUrl?: string;
+  sourceUrl?: string;
+  volume?: number;
+  startSec?: number;
+  loop?: boolean;
+  displayStyle?: 'card' | 'minimal' | 'ambient';
 }
 
 export interface Album {

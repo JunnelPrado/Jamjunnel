@@ -18,6 +18,7 @@ import { formatShortDate } from '../utils/archive';
 import { loadMediaBlob } from '../lib/mediaVault';
 import { loadPublicVideoUrl } from '../lib/firebase';
 import { MemoryMedia } from './MemoryMedia';
+import { SoundtrackPlayer } from './SoundtrackPlayer';
 
 interface PublicLightboxModalProps {
   memory: Memory | null;
@@ -73,6 +74,7 @@ export function PublicLightboxModal({
 }: PublicLightboxModalProps) {
   const [showFaces, setShowFaces] = useState(true);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [hdImageUrl, setHdImageUrl] = useState<string | null>(null);
   const [videoLoading, setVideoLoading] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const enteredNativeRef = useRef(false);
@@ -176,39 +178,63 @@ export function PublicLightboxModal({
     let active = true;
     let revokeUrl: string | null = null;
     setVideoUrl(null);
+    setHdImageUrl(null);
     setVideoLoading(false);
 
-    if (!memory || memory.mediaType !== 'video' || memory.isMotionReel) {
+    if (!memory || memory.isMotionReel) {
       return;
     }
 
-    const resolveVideo = async () => {
-      setVideoLoading(true);
-      try {
-        const localBlob = await loadMediaBlob(memory.id);
-        if (!active) return;
-        if (localBlob && localBlob.type.startsWith('video/')) {
-          const url = URL.createObjectURL(localBlob);
-          revokeUrl = url;
-          setVideoUrl(url);
-          return;
-        }
-        if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
-          const cloudUrl = await loadPublicVideoUrl(
-            memory.id,
-            memory.cloudVideoChunkCount || 0,
-            memory.mimeType
-          );
-          if (active && cloudUrl) {
-            setVideoUrl(cloudUrl);
+    const resolveMedia = async () => {
+      if (memory.mediaType === 'video') {
+        setVideoLoading(true);
+        try {
+          const localBlob = await loadMediaBlob(memory.id);
+          if (!active) return;
+          if (localBlob && localBlob.type.startsWith('video/')) {
+            const url = URL.createObjectURL(localBlob);
+            revokeUrl = url;
+            setVideoUrl(url);
+            return;
           }
+          if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
+            const cloudUrl = await loadPublicVideoUrl(
+              memory.id,
+              memory.cloudVideoChunkCount || 0,
+              memory.mimeType
+            );
+            if (active && cloudUrl) {
+              setVideoUrl(cloudUrl);
+            }
+          }
+        } finally {
+          if (active) setVideoLoading(false);
         }
-      } finally {
-        if (active) setVideoLoading(false);
+        return;
+      }
+
+      // Photo: seamlessly upgrade to full-resolution HD blob when saved locally or in cloud chunks
+      const localPhotoBlob = await loadMediaBlob(memory.id);
+      if (!active) return;
+      if (localPhotoBlob && localPhotoBlob.type.startsWith('image/')) {
+        const url = URL.createObjectURL(localPhotoBlob);
+        revokeUrl = url;
+        setHdImageUrl(url);
+        return;
+      }
+      if (memory.hasCloudVideoChunks && (memory.cloudVideoChunkCount || 0) > 0) {
+        const cloudUrl = await loadPublicVideoUrl(
+          memory.id,
+          memory.cloudVideoChunkCount || 0,
+          memory.mimeType || 'image/jpeg'
+        );
+        if (active && cloudUrl) {
+          setHdImageUrl(cloudUrl);
+        }
       }
     };
 
-    void resolveVideo();
+    void resolveMedia();
 
     return () => {
       active = false;
@@ -290,14 +316,22 @@ export function PublicLightboxModal({
               />
             ) : (
               <>
-                <MemoryMedia
-                  memory={memory}
-                  privateVaultUid={isPrivateOwned ? privateVaultUid : null}
-                  className={isFullscreen ? 'w-full h-full bg-black' : 'w-full h-full'}
-                  showBadge={false}
-                  autoCycleReel
-                  fit={isFullscreen ? 'contain' : 'cover'}
-                />
+                {!isVideo && hdImageUrl ? (
+                  <img
+                    src={hdImageUrl}
+                    alt={memory.title}
+                    className={`h-full w-full bg-black ${isFullscreen ? 'object-contain' : 'object-cover'}`}
+                  />
+                ) : (
+                  <MemoryMedia
+                    memory={memory}
+                    privateVaultUid={isPrivateOwned ? privateVaultUid : null}
+                    className={isFullscreen ? 'w-full h-full bg-black' : 'w-full h-full'}
+                    showBadge={false}
+                    autoCycleReel
+                    fit={isFullscreen ? 'contain' : 'cover'}
+                  />
+                )}
                 {!isVideo && !isFullscreen && (
                   <button
                     type="button"
@@ -390,6 +424,14 @@ export function PublicLightboxModal({
               {showFaces ? 'Hide faces' : `Show faces (${memory.faces.length})`}
             </button>
           )}
+
+          {isFullscreen && memory.soundtrack && (
+            <div className="relative z-20 shrink-0 border-t border-white/10 bg-black/90 px-4 py-2.5">
+              <div className="mx-auto max-w-md">
+                <SoundtrackPlayer soundtrack={memory.soundtrack} compact darkSurface />
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-4 flex flex-col max-h-[36vh] lg:max-h-[90vh] overflow-y-auto p-6 space-y-4">
@@ -432,6 +474,12 @@ export function PublicLightboxModal({
           <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
             {memory.caption || 'No story recorded for this memory yet.'}
           </p>
+
+          {!isFullscreen && memory.soundtrack && (
+            <div className="pt-1">
+              <SoundtrackPlayer soundtrack={memory.soundtrack} compact />
+            </div>
+          )}
 
           {memory.tags.length > 0 && (
             <div className="pt-2 border-t border-slate-100 dark:border-slate-800">

@@ -29,6 +29,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type { Album, AuthorizedAdmin, BackupLog, HolidayConfig, Memory, Person } from '../types';
+import { sanitizeSoundtrack } from '../utils/studio';
 import { normalizeHolidayConfig } from '../utils/holiday';
 
 export const MAX_CLOUD_VIDEO_BYTES = 4 * 1024 * 1024;
@@ -468,6 +469,7 @@ export async function loadPublicPersonAvatar(id: string, version?: number): Prom
 }
 
 function sanitizeMemoryForFirestore(m: Memory): Record<string, unknown> {
+  const cleanSoundtrack = sanitizeSoundtrack(m.soundtrack);
   return {
     id: m.id,
     title: m.title.slice(0, 200),
@@ -497,6 +499,7 @@ function sanitizeMemoryForFirestore(m: Memory): Record<string, unknown> {
     hasCloudVideoChunks: Boolean(m.hasCloudVideoChunks),
     cloudVideoChunkCount: Math.max(0, Number.isFinite(m.cloudVideoChunkCount) ? Number(m.cloudVideoChunkCount) : 0),
     checksum: (m.checksum || '').slice(0, 128),
+    ...(cleanSoundtrack ? { soundtrack: cleanSoundtrack } : {}),
     createdAtMs: Number.isFinite(m.createdAtMs) ? m.createdAtMs : Date.now(),
     updatedAtMs: Number.isFinite(m.updatedAtMs) ? m.updatedAtMs : Date.now(),
   };
