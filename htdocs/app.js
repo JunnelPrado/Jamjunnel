@@ -85821,7 +85821,7 @@ var AreaChart = /*#__PURE__*/ import_react$1.forwardRef((props, ref) => {
 	});
 });
 // src/components/MemoryMedia.tsx
-function MemoryMedia({ memory, className = "", showBadge = true, autoCycleReel = false, privateVaultUid = null }) {
+function MemoryMedia({ memory, className = "", showBadge = true, autoCycleReel = false, privateVaultUid = null, fit = "cover" }) {
 	const directSrc = import_react.useMemo(() => resolveAssetKey(memory.assetKey, memory.id), [memory.assetKey, memory.id]);
 	const resolvedFrames = import_react.useMemo(() => (memory.reelFrames || []).map((f) => resolveAssetKey(f)).filter((f) => Boolean(f)), [memory.reelFrames]);
 	const [src, setSrc] = import_react.useState(directSrc);
@@ -85875,14 +85875,14 @@ function MemoryMedia({ memory, className = "", showBadge = true, autoCycleReel =
 	]);
 	const activeSrc = autoCycleReel && memory.isMotionReel && resolvedFrames.length ? resolvedFrames[frameIdx % resolvedFrames.length] : src;
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-		className: `relative overflow-hidden bg-slate-100 dark:bg-slate-800/80 ${className}`,
+		className: `relative overflow-hidden ${fit === "contain" ? "bg-black" : "bg-slate-100 dark:bg-slate-800/80"} ${className}`,
 		children: [activeSrc && !errored ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
 			src: activeSrc,
 			alt: memory.title,
 			referrerPolicy: "no-referrer",
 			loading: "lazy",
 			onError: () => setErrored(true),
-			className: "h-full w-full object-cover transition-transform duration-500 ease-out"
+			className: `h-full w-full ${fit === "contain" ? "object-contain" : "object-cover"} transition-transform duration-500 ease-out`
 		}) : /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 			className: "flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-200 to-slate-100 text-slate-500 dark:from-slate-800 dark:to-slate-900 dark:text-slate-400",
 			children: memory.mediaType === "video" ? /* @__PURE__ */ import_jsx_runtime.jsx(Film, { className: "h-6 w-6 opacity-70" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Image$1, { className: "h-6 w-6 opacity-70" })
@@ -91909,10 +91909,113 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 	});
 }
 // src/components/PublicLightboxModal.tsx
+function getNativeFullscreenElement() {
+	if (typeof document === "undefined") return null;
+	const doc = document;
+	return doc.fullscreenElement || doc.webkitFullscreenElement || null;
+}
+function exitNativeFullscreen() {
+	if (typeof document === "undefined") return;
+	const doc = document;
+	if (!getNativeFullscreenElement()) return;
+	try {
+		const result = doc.exitFullscreen?.() ?? doc.webkitExitFullscreen?.();
+		if (result && typeof result.catch === "function") result.catch(() => {});
+	} catch {}
+}
 function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivateOwned = false, onToggleFavorite, onDeleteMemory, onClose, onPrev, onNext }) {
 	const [showFaces, setShowFaces] = import_react.useState(true);
 	const [videoUrl, setVideoUrl] = import_react.useState(null);
 	const [videoLoading, setVideoLoading] = import_react.useState(false);
+	const [isFullscreen, setIsFullscreen] = import_react.useState(false);
+	const enteredNativeRef = import_react.useRef(false);
+	const openFullscreen = import_react.useCallback(() => {
+		setIsFullscreen(true);
+		if (typeof document === "undefined") return;
+		const root = document.documentElement;
+		if (getNativeFullscreenElement()) {
+			enteredNativeRef.current = true;
+			return;
+		}
+		try {
+			const request = root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.();
+			if (request && typeof request.then === "function") request.then(() => {
+				enteredNativeRef.current = true;
+			}).catch(() => {
+				enteredNativeRef.current = false;
+			});
+		} catch {
+			enteredNativeRef.current = false;
+		}
+	}, []);
+	const exitFullscreen = import_react.useCallback(() => {
+		setIsFullscreen(false);
+		if (enteredNativeRef.current || getNativeFullscreenElement()) {
+			enteredNativeRef.current = false;
+			exitNativeFullscreen();
+		}
+	}, []);
+	const handleClose = import_react.useCallback(() => {
+		exitFullscreen();
+		onClose();
+	}, [exitFullscreen, onClose]);
+	import_react.useEffect(() => {
+		const onFullscreenChange = () => {
+			if (getNativeFullscreenElement()) enteredNativeRef.current = true;
+			else if (enteredNativeRef.current) {
+				enteredNativeRef.current = false;
+				setIsFullscreen(false);
+			}
+		};
+		document.addEventListener("fullscreenchange", onFullscreenChange);
+		document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+		return () => {
+			document.removeEventListener("fullscreenchange", onFullscreenChange);
+			document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+		};
+	}, []);
+	import_react.useEffect(() => {
+		if (!memory) {
+			setIsFullscreen(false);
+			if (enteredNativeRef.current || getNativeFullscreenElement()) {
+				enteredNativeRef.current = false;
+				exitNativeFullscreen();
+			}
+		}
+	}, [memory]);
+	import_react.useEffect(() => {
+		return () => {
+			if (enteredNativeRef.current || getNativeFullscreenElement()) {
+				enteredNativeRef.current = false;
+				exitNativeFullscreen();
+			}
+		};
+	}, []);
+	import_react.useEffect(() => {
+		if (!isFullscreen) return;
+		const onKeyCapture = (e) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				exitFullscreen();
+			} else if (e.key === "ArrowLeft" && onPrev) {
+				e.preventDefault();
+				e.stopPropagation();
+				onPrev();
+			} else if (e.key === "ArrowRight" && onNext) {
+				e.preventDefault();
+				e.stopPropagation();
+				onNext();
+			}
+		};
+		window.addEventListener("keydown", onKeyCapture, true);
+		return () => window.removeEventListener("keydown", onKeyCapture, true);
+	}, [
+		isFullscreen,
+		exitFullscreen,
+		onPrev,
+		onNext
+	]);
 	import_react.useEffect(() => {
 		let active = true;
 		let revokeUrl = null;
@@ -91946,38 +92049,68 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 	}, [memory]);
 	if (!memory) return null;
 	const album = memory.albumId ? albums.find((a) => a.id === memory.albumId) : null;
+	const isVideo = memory.mediaType === "video";
 	return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "fixed inset-0 z-50 flex items-center justify-center p-4",
 		children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
 			type: "button",
 			"aria-label": "Close memory viewer",
-			onClick: onClose,
+			onClick: handleClose,
 			className: "fixed inset-0 bg-slate-950/75 backdrop-blur-sm animate-fade-in"
 		}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 			role: "dialog",
 			"aria-label": memory.title,
-			className: "relative z-10 grid w-full max-w-5xl max-h-[90vh] grid-cols-1 lg:grid-cols-12 overflow-hidden rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A] animate-modal-in",
+			className: `relative z-10 grid w-full max-w-5xl max-h-[90vh] grid-cols-1 lg:grid-cols-12 rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A] ${isFullscreen ? "" : "overflow-hidden animate-modal-in"}`,
 			children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-				className: "relative lg:col-span-8 bg-slate-950 flex items-center justify-center min-h-[260px] max-h-[54vh] lg:max-h-[90vh] p-4 sm:p-6 overflow-hidden",
+				className: isFullscreen ? "fixed inset-0 z-[70] flex flex-col bg-black" : "relative lg:col-span-8 bg-slate-950 flex items-center justify-center min-h-[260px] max-h-[54vh] lg:max-h-[90vh] p-4 sm:p-6 overflow-hidden",
 				children: [
+					isFullscreen && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "relative z-20 flex shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-black/90 px-4 py-3 text-white",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "min-w-0",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+								className: "truncate text-sm font-medium",
+								children: memory.title
+							}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "text-[11px] text-slate-400",
+								children: [formatShortDate(memory.capturedAt), album ? ` · ${album.title}` : ""]
+							})]
+						}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+							type: "button",
+							onClick: exitFullscreen,
+							"aria-label": "Exit full screen",
+							className: "inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20 transition-colors",
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Minimize2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Exit full screen" })]
+						})]
+					}),
 					/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "relative max-h-full max-w-full w-full overflow-hidden rounded-lg bg-black",
-						style: { aspectRatio: memory.width && memory.height ? `${memory.width} / ${memory.height}` : "16 / 9" },
-						children: [memory.mediaType === "video" && videoUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("video", {
+						className: isFullscreen ? "relative flex flex-1 min-h-0 w-full items-center justify-center p-2 sm:p-4 overflow-hidden" : "relative max-h-full max-w-full w-full overflow-hidden rounded-lg bg-black",
+						style: isFullscreen ? void 0 : { aspectRatio: memory.width && memory.height ? `${memory.width} / ${memory.height}` : "16 / 9" },
+						children: [isVideo && videoUrl ? /* @__PURE__ */ import_jsx_runtime.jsx("video", {
 							src: videoUrl,
 							controls: true,
 							playsInline: true,
 							className: "h-full w-full object-contain bg-black"
-						}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
-							memory,
-							privateVaultUid: isPrivateOwned ? privateVaultUid : null,
-							className: "w-full h-full",
-							showBadge: false,
-							autoCycleReel: true
-						}), memory.mediaType === "video" && videoLoading && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-							className: "absolute inset-0 flex items-center justify-center bg-slate-950/45 text-white text-xs gap-2",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Loading video…" })]
-						})] }), memory.mediaType !== "video" && showFaces && memory.faces.map((face) => {
+						}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ import_jsx_runtime.jsx(MemoryMedia, {
+								memory,
+								privateVaultUid: isPrivateOwned ? privateVaultUid : null,
+								className: isFullscreen ? "w-full h-full bg-black" : "w-full h-full",
+								showBadge: false,
+								autoCycleReel: true,
+								fit: isFullscreen ? "contain" : "cover"
+							}),
+							!isVideo && !isFullscreen && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+								type: "button",
+								onClick: openFullscreen,
+								"aria-label": "View image in full screen",
+								className: "absolute inset-0 cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#60A5FA]"
+							}),
+							isVideo && videoLoading && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "absolute inset-0 flex items-center justify-center bg-slate-950/45 text-white text-xs gap-2",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Loading video…" })]
+							})
+						] }), !isFullscreen && !isVideo && showFaces && memory.faces.map((face) => {
 							const [ymin, xmin, ymax, xmax] = face.box;
 							return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								style: {
@@ -91994,24 +92127,34 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							}, face.id);
 						})]
 					}),
+					!isFullscreen && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+						type: "button",
+						onClick: openFullscreen,
+						"aria-label": "Full screen",
+						className: "absolute right-3 top-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-900 transition-colors",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsx(Maximize2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+							className: "hidden sm:inline",
+							children: "Full screen"
+						})]
+					}),
 					onPrev && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
 						onClick: onPrev,
 						"aria-label": "Previous memory",
-						className: "absolute left-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-slate-950/70 text-white backdrop-blur-sm hover:bg-slate-900",
+						className: `absolute left-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full text-white backdrop-blur-sm transition-colors ${isFullscreen ? "bg-black/65 border border-white/15 hover:bg-black/85" : "bg-slate-950/70 hover:bg-slate-900"}`,
 						children: /* @__PURE__ */ import_jsx_runtime.jsx(ChevronLeft, { className: "h-4 w-4" })
 					}),
 					onNext && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 						type: "button",
 						onClick: onNext,
 						"aria-label": "Next memory",
-						className: "absolute right-3 top-1/2 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full bg-slate-950/70 text-white backdrop-blur-sm hover:bg-slate-900",
+						className: `absolute right-3 top-1/2 z-20 -translate-y-1/2 flex h-9 w-9 items-center justify-center rounded-full text-white backdrop-blur-sm transition-colors ${isFullscreen ? "bg-black/65 border border-white/15 hover:bg-black/85" : "bg-slate-950/70 hover:bg-slate-900"}`,
 						children: /* @__PURE__ */ import_jsx_runtime.jsx(ChevronRight, { className: "h-4 w-4" })
 					}),
-					memory.mediaType !== "video" && memory.faces.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+					!isFullscreen && !isVideo && memory.faces.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 						type: "button",
 						onClick: () => setShowFaces((v) => !v),
-						className: "absolute bottom-3 left-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-900",
+						className: "absolute bottom-3 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/75 px-2.5 py-1.5 text-xs font-medium text-white backdrop-blur-sm hover:bg-slate-900",
 						children: [showFaces ? /* @__PURE__ */ import_jsx_runtime.jsx(EyeOff, { className: "h-3.5 w-3.5" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Eye, { className: "h-3.5 w-3.5" }), showFaces ? "Hide faces" : `Show faces (${memory.faces.length})`]
 					})
 				]
@@ -92028,7 +92171,7 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [formatShortDate(memory.capturedAt), album ? ` · ${album.title}` : ""] })
 						}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 							type: "button",
-							onClick: onClose,
+							onClick: handleClose,
 							"aria-label": "Close modal",
 							className: "rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200",
 							children: /* @__PURE__ */ import_jsx_runtime.jsx(X, { className: "h-4 w-4" })
@@ -92073,7 +92216,7 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							type: "button",
 							onClick: () => {
 								onDeleteMemory(memory.id);
-								onClose();
+								handleClose();
 							},
 							className: "inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10",
 							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Delete" })]

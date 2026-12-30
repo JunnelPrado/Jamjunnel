@@ -11,6 +11,7 @@ interface MemoryMediaProps {
   showBadge?: boolean;
   autoCycleReel?: boolean;
   privateVaultUid?: string | null;
+  fit?: 'cover' | 'contain';
 }
 
 export function MemoryMedia({
@@ -19,6 +20,7 @@ export function MemoryMedia({
   showBadge = true,
   autoCycleReel = false,
   privateVaultUid = null,
+  fit = 'cover',
 }: MemoryMediaProps) {
   const directSrc = useMemo(
     () => resolveAssetKey(memory.assetKey, memory.id),
@@ -87,7 +89,9 @@ export function MemoryMedia({
 
   return (
     <div
-      className={`relative overflow-hidden bg-slate-100 dark:bg-slate-800/80 ${className}`}
+      className={`relative overflow-hidden ${
+        fit === 'contain' ? 'bg-black' : 'bg-slate-100 dark:bg-slate-800/80'
+      } ${className}`}
     >
       {activeSrc && !errored ? (
         <img
@@ -96,7 +100,9 @@ export function MemoryMedia({
           referrerPolicy="no-referrer"
           loading="lazy"
           onError={() => setErrored(true)}
-          className="h-full w-full object-cover transition-transform duration-500 ease-out"
+          className={`h-full w-full ${
+            fit === 'contain' ? 'object-contain' : 'object-cover'
+          } transition-transform duration-500 ease-out`}
         />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-slate-200 to-slate-100 text-slate-500 dark:from-slate-800 dark:to-slate-900 dark:text-slate-400">
