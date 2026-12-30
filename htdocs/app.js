@@ -52105,24 +52105,25 @@ var ASIA_MUSIC_REGIONS = [
 	"Thailand / SEA",
 	"Taiwan / C-Pop"
 ];
-function canUseAdminStudio(isAuthorizedAdmin) {
-	return isAuthorizedAdmin === true;
+function canUseStudio(isAuthorizedAdmin, isSignedIn = false, mode = "admin") {
+	return mode === "private" ? isSignedIn === true : isAuthorizedAdmin === true;
 }
 function assertAdminStudioAccess(isAuthorizedAdmin, action = "use the Creative Studio") {
 	if (!isAuthorizedAdmin) throw new Error(`Only authorized admins can ${action}.`);
 }
 function validateStudioPostPayload(input) {
-	if (!canUseAdminStudio(input.isAuthorizedAdmin)) return {
+	const mode = input.mode === "private" ? "private" : "admin";
+	if (!canUseStudio(input.isAuthorizedAdmin, Boolean(input.isSignedIn), mode)) return {
 		ok: false,
-		error: "Only authorized admins can edit and post from the Studio."
+		error: mode === "private" ? "Please sign in with your account to save edited photos to your Gallery." : "Only authorized admins can edit and post from the Studio."
 	};
 	if (!input.hasRenderedImage || input.slotCount <= 0) return {
 		ok: false,
-		error: "Add at least one photo before publishing to the main page."
+		error: mode === "private" ? "Add at least one photo before saving to your Gallery." : "Add at least one photo before publishing to the main page."
 	};
 	if (!input.title.trim()) return {
 		ok: false,
-		error: "Enter a title (or use AI Suggest) before publishing."
+		error: mode === "private" ? "Enter a title before saving to your Gallery." : "Enter a title (or use AI Suggest) before publishing."
 	};
 	return { ok: true };
 }
@@ -53973,6 +53974,19 @@ var Download = createLucideIcon("download", [
 		key: "brsn70"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Eraser = createLucideIcon("eraser", [["path", {
+	d: "M21 21H8a2 2 0 0 1-1.42-.587l-3.994-3.999a2 2 0 0 1 0-2.828l10-10a2 2 0 0 1 2.829 0l5.999 6a2 2 0 0 1 0 2.828L12.834 21",
+	key: "g5wo59"
+}], ["path", {
+	d: "m5.082 11.09 8.828 8.828",
+	key: "1wx5vj"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -92385,7 +92399,7 @@ function getDailyHeroQuote(now = /* @__PURE__ */ new Date()) {
 	const diffDays = Math.floor((now.getTime() - start.getTime()) / 864e5);
 	return CALM_HERO_QUOTES[Math.abs(diffDays) % CALM_HERO_QUOTES.length];
 }
-function PublicArchiveView({ memories, privateMemories = [], userUid = null, albums, people, isDark, isLoadingArchive = false, isAuthorizedAdmin, userEmail, userDisplayName = "", userProfileAvatar = null, onUpdateUserProfile, activeHoliday, onToggleTheme, onOpenLogin, onOpenAdminConsole, onOpenPrivateUpload, onTogglePrivateFavorite, onDeletePrivateMemory, onSignOut, onOpenMemory }) {
+function PublicArchiveView({ memories, privateMemories = [], userUid = null, albums, people, isDark, isLoadingArchive = false, isAuthorizedAdmin, userEmail, userDisplayName = "", userProfileAvatar = null, onUpdateUserProfile, activeHoliday, onToggleTheme, onOpenLogin, onOpenAdminConsole, onOpenPrivateUpload, onOpenPrivateStudio, onTogglePrivateFavorite, onDeletePrivateMemory, onSignOut, onOpenMemory }) {
 	const [tab, setTab] = import_react.useState("gallery");
 	const [search, setSearch] = import_react.useState("");
 	const [mediaFilter, setMediaFilter] = import_react.useState("all");
@@ -92610,25 +92624,38 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 										className: "hidden sm:inline",
 										children: "Admin Console"
 									})]
-								}) : isNonAdminSignedIn ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-									type: "button",
-									onClick: onOpenPrivateUpload,
-									"aria-label": "Post to Gallery",
-									className: "inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] sm:px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap shrink-0",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "hidden sm:inline",
-										children: "Post to Gallery"
-									})]
-								}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-									type: "button",
-									onClick: onSignOut,
-									"aria-label": "Sign Out",
-									className: "inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white sm:px-3 text-[13px] font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsx(LogOut, { className: "h-3.5 w-3.5 text-slate-500 dark:text-slate-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
-										className: "hidden md:inline",
-										children: "Sign Out"
-									})]
-								})] }) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								}) : isNonAdminSignedIn ? /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+									onOpenPrivateStudio && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: onOpenPrivateStudio,
+										"aria-label": "Open Photo Studio",
+										className: "inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white sm:px-3 text-[13px] font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(WandSparkles, { className: "h-3.5 w-3.5 text-[#1E40AF] dark:text-[#60A5FA]" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "hidden sm:inline",
+											children: "Photo Studio"
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: onOpenPrivateUpload,
+										"aria-label": "Post to Gallery",
+										className: "inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] sm:px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap shrink-0",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "hidden sm:inline",
+											children: "Post to Gallery"
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: onSignOut,
+										"aria-label": "Sign Out",
+										className: "inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white sm:px-3 text-[13px] font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx(LogOut, { className: "h-3.5 w-3.5 text-slate-500 dark:text-slate-400" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", {
+											className: "hidden md:inline",
+											children: "Sign Out"
+										})]
+									})
+								] }) : /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 									type: "button",
 									onClick: onOpenLogin,
 									"aria-label": "Sign In",
@@ -92723,17 +92750,26 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 									]
 								}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "flex flex-wrap items-center gap-3 pt-8",
-									children: [/* @__PURE__ */ import_jsx_runtime.jsx("button", {
-										type: "button",
-										onClick: () => document.getElementById("public-memories-feed")?.scrollIntoView({ behavior: "smooth" }),
-										className: "rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap",
-										children: "Browse Memories"
-									}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
-										type: "button",
-										onClick: isAuthorizedAdmin ? onOpenAdminConsole : isNonAdminSignedIn ? onOpenPrivateUpload : onOpenLogin,
-										className: "rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap",
-										children: isAuthorizedAdmin ? "Open Admin Console" : isNonAdminSignedIn ? "Post to Gallery" : "Sign In"
-									})]
+									children: [
+										/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: () => document.getElementById("public-memories-feed")?.scrollIntoView({ behavior: "smooth" }),
+											className: "rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap",
+											children: "Browse Memories"
+										}),
+										/* @__PURE__ */ import_jsx_runtime.jsx("button", {
+											type: "button",
+											onClick: isAuthorizedAdmin ? onOpenAdminConsole : isNonAdminSignedIn ? onOpenPrivateUpload : onOpenLogin,
+											className: "rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap",
+											children: isAuthorizedAdmin ? "Open Admin Console" : isNonAdminSignedIn ? "Post to Gallery" : "Sign In"
+										}),
+										isNonAdminSignedIn && onOpenPrivateStudio && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: onOpenPrivateStudio,
+											className: "inline-flex items-center gap-1.5 rounded-lg border border-[#1E40AF]/30 bg-[#1E40AF]/10 px-4 py-2.5 text-sm font-medium text-[#1E40AF] transition-colors hover:bg-[#1E40AF]/15 dark:border-[#60A5FA]/30 dark:bg-[#2563EB]/20 dark:text-[#93C5FD] whitespace-nowrap",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(WandSparkles, { className: "h-4 w-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Photo Studio" })]
+										})
+									]
 								})]
 							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								className: "lg:col-span-7",
@@ -92797,11 +92833,19 @@ function PublicArchiveView({ memories, privateMemories = [], userUid = null, alb
 											onClick: onOpenAdminConsole,
 											className: "mt-5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
 											children: "Post from Admin Console"
-										}) : isNonAdminSignedIn ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-											type: "button",
-											onClick: onOpenPrivateUpload,
-											className: "mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
-											children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Post to Your Gallery" })]
+										}) : isNonAdminSignedIn ? /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "mt-5 flex flex-wrap items-center justify-center gap-2",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: onOpenPrivateUpload,
+												className: "inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx(ImagePlus, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Post to Your Gallery" })]
+											}), onOpenPrivateStudio && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: onOpenPrivateStudio,
+												className: "inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx(WandSparkles, { className: "h-3.5 w-3.5 text-[#1E40AF] dark:text-[#60A5FA]" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Open Photo Studio" })]
+											})]
 										}) : null
 									]
 								})
@@ -93539,7 +93583,7 @@ function exitNativeFullscreen() {
 		if (result && typeof result.catch === "function") result.catch(() => {});
 	} catch {}
 }
-function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivateOwned = false, onToggleFavorite, onDeleteMemory, onClose, onPrev, onNext }) {
+function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivateOwned = false, onToggleFavorite, onDeleteMemory, onEditInStudio, onClose, onPrev, onNext }) {
 	const [showFaces, setShowFaces] = import_react.useState(true);
 	const [videoUrl, setVideoUrl] = import_react.useState(null);
 	const [hdImageUrl, setHdImageUrl] = import_react.useState(null);
@@ -93864,14 +93908,25 @@ function PublicLightboxModal({ memory, albums, privateVaultUid = null, isPrivate
 							children: [memory.cameraLabel, memory.exifSummary ? ` · ${memory.exifSummary}` : ""]
 						})]
 					}),
-					isPrivateOwned && (onToggleFavorite || onDeleteMemory) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
-						className: "mt-auto flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800",
-						children: [onToggleFavorite ? /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
-							type: "button",
-							onClick: () => onToggleFavorite(memory),
-							className: "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(Heart, { className: `h-3.5 w-3.5 ${memory.isFavorite ? "fill-rose-500 text-rose-500" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: memory.isFavorite ? "Favorited" : "Favorite" })]
-						}) : /* @__PURE__ */ import_jsx_runtime.jsx("span", {}), onDeleteMemory && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+					isPrivateOwned && (onToggleFavorite || onDeleteMemory || onEditInStudio && !isVideo) && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+						className: "mt-auto flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800",
+						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+							className: "flex flex-wrap items-center gap-2",
+							children: [onToggleFavorite && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => onToggleFavorite(memory),
+								className: "inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(Heart, { className: `h-3.5 w-3.5 ${memory.isFavorite ? "fill-rose-500 text-rose-500" : ""}` }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: memory.isFavorite ? "Favorited" : "Favorite" })]
+							}), onEditInStudio && !isVideo && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+								type: "button",
+								onClick: () => {
+									onEditInStudio(memory);
+									handleClose();
+								},
+								className: "inline-flex items-center gap-1.5 rounded-lg border border-[#1E40AF]/30 bg-[#1E40AF]/10 px-3 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-[#1E40AF]/15 dark:border-[#60A5FA]/30 dark:bg-[#2563EB]/20 dark:text-[#93C5FD]",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx(WandSparkles, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Edit in Studio" })]
+							})]
+						}), onDeleteMemory && /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
 							type: "button",
 							onClick: () => {
 								onDeleteMemory(memory.id);
@@ -94689,6 +94744,652 @@ function HolidayAdminView({ config, isAuthorizedAdmin, onSave, onOpenLogin, onVi
 		]
 	});
 }
+// src/utils/objectRemover.ts
+function clamp(v, lo, hi) {
+	return v < lo ? lo : v > hi ? hi : v;
+}
+function smoothstep(t) {
+	const c = clamp(t, 0, 1);
+	return c * c * (3 - 2 * c);
+}
+/**
+* Stamps a solid circular brush stroke onto a binary mask (`0` = keep, `1` = remove).
+* Returns the number of pixels whose value changed.
+*/
+function stampBrushOnMask(mask, width, height, cx, cy, radius, value = 1) {
+	if (width <= 0 || height <= 0 || radius <= 0) return 0;
+	const r = Math.max(.5, radius);
+	const r2 = r * r;
+	const x0 = clamp(Math.floor(cx - r), 0, width - 1);
+	const x1 = clamp(Math.ceil(cx + r), 0, width - 1);
+	const y0 = clamp(Math.floor(cy - r), 0, height - 1);
+	const y1 = clamp(Math.ceil(cy + r), 0, height - 1);
+	let changed = 0;
+	for (let y = y0; y <= y1; y++) {
+		const dy = y - cy;
+		const dy2 = dy * dy;
+		const rowOffset = y * width;
+		for (let x = x0; x <= x1; x++) {
+			const dx = x - cx;
+			if (dx * dx + dy2 <= r2) {
+				const idx = rowOffset + x;
+				if (mask[idx] !== value) {
+					mask[idx] = value;
+					changed++;
+				}
+			}
+		}
+	}
+	return changed;
+}
+/**
+* Stamps a continuous line stroke between two points on a binary mask so fast
+* pointer drags never leave gaps.
+*/
+function stampLineOnMask(mask, width, height, x0, y0, x1, y1, radius, value = 1) {
+	const dx = x1 - x0;
+	const dy = y1 - y0;
+	const dist = Math.hypot(dx, dy);
+	const step = Math.max(1, radius * .25);
+	const steps = Math.max(1, Math.ceil(dist / step));
+	let changed = 0;
+	for (let i = 0; i <= steps; i++) {
+		const t = i / steps;
+		changed += stampBrushOnMask(mask, width, height, x0 + dx * t, y0 + dy * t, radius, value);
+	}
+	return changed;
+}
+/**
+* Counts how many pixels are currently marked for removal (`mask[i] > 0`).
+*/
+function countMaskedPixels(mask) {
+	let count = 0;
+	for (let i = 0; i < mask.length; i++) if (mask[i] > 0) count++;
+	return count;
+}
+/**
+* Computes the tight bounding box around all masked pixels, or `null` if empty.
+*/
+function getMaskBounds(mask, width, height) {
+	let minX = width;
+	let minY = height;
+	let maxX = -1;
+	let maxY = -1;
+	for (let y = 0; y < height; y++) {
+		const row = y * width;
+		for (let x = 0; x < width; x++) if (mask[row + x] > 0) {
+			if (x < minX) minX = x;
+			if (x > maxX) maxX = x;
+			if (y < minY) minY = y;
+			if (y > maxY) maxY = y;
+		}
+	}
+	if (maxX < 0) return null;
+	return {
+		minX,
+		minY,
+		maxX,
+		maxY,
+		width: maxX - minX + 1,
+		height: maxY - minY + 1
+	};
+}
+/**
+* Expands a binary mask outward by a circular Euclidean radius so shadows,
+* hair outlines, and anti-aliased edge halos are cleanly included in the repair.
+*/
+function dilateMask(mask, width, height, radius) {
+	const out = new Uint8Array(mask.length);
+	for (let i = 0; i < mask.length; i++) out[i] = mask[i] > 0 ? 1 : 0;
+	const r = Math.floor(radius);
+	if (r <= 0 || width <= 0 || height <= 0) return out;
+	const offsets = [];
+	const r2 = r * r;
+	for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r2 && (dx !== 0 || dy !== 0)) offsets.push([dx, dy]);
+	for (let y = 0; y < height; y++) {
+		const row = y * width;
+		for (let x = 0; x < width; x++) {
+			if (mask[row + x] === 0) continue;
+			if (x > 0 && x < width - 1 && y > 0 && y < height - 1 && mask[row + x - 1] > 0 && mask[row + x + 1] > 0 && mask[row - width + x] > 0 && mask[row + width + x] > 0) continue;
+			for (let k = 0; k < offsets.length; k++) {
+				const nx = x + offsets[k][0];
+				const ny = y + offsets[k][1];
+				if (nx >= 0 && nx < width && ny >= 0 && ny < height) out[ny * width + nx] = 1;
+			}
+		}
+	}
+	return out;
+}
+function downsampleLevel(src) {
+	const w = Math.max(1, Math.floor(src.width / 2));
+	const h = Math.max(1, Math.floor(src.height / 2));
+	const rgb = new Float32Array(w * h * 3);
+	const mask = new Uint8Array(w * h);
+	for (let y = 0; y < h; y++) {
+		const sy0 = Math.min(src.height - 1, y * 2);
+		const sy1 = Math.min(src.height - 1, sy0 + 1);
+		for (let x = 0; x < w; x++) {
+			const sx0 = Math.min(src.width - 1, x * 2);
+			const sx1 = Math.min(src.width - 1, sx0 + 1);
+			let sr = 0;
+			let sg = 0;
+			let sb = 0;
+			let knownCount = 0;
+			const coords = [
+				sy0 * src.width + sx0,
+				sy0 * src.width + sx1,
+				sy1 * src.width + sx0,
+				sy1 * src.width + sx1
+			];
+			for (let k = 0; k < 4; k++) {
+				const ci = coords[k];
+				if (src.mask[ci] === 0) {
+					sr += src.rgb[ci * 3];
+					sg += src.rgb[ci * 3 + 1];
+					sb += src.rgb[ci * 3 + 2];
+					knownCount++;
+				}
+			}
+			const di = y * w + x;
+			if (knownCount > 0) {
+				rgb[di * 3] = sr / knownCount;
+				rgb[di * 3 + 1] = sg / knownCount;
+				rgb[di * 3 + 2] = sb / knownCount;
+				mask[di] = 0;
+			} else mask[di] = 1;
+		}
+	}
+	return {
+		width: w,
+		height: h,
+		rgb,
+		mask
+	};
+}
+/**
+* Seeds every hole pixel in a level via outward iterative neighbor averaging so
+* Gauss-Seidel harmonic diffusion converges rapidly from a clean initial state.
+*/
+function seedHoleFromNeighbors(level) {
+	const { width, height, rgb, mask } = level;
+	const filled = new Uint8Array(width * height);
+	for (let i = 0; i < filled.length; i++) filled[i] = mask[i] === 0 ? 1 : 0;
+	let remaining = 0;
+	for (let i = 0; i < mask.length; i++) if (mask[i] === 1) remaining++;
+	if (remaining === 0) return;
+	const maxPasses = width + height;
+	const nextFilled = [];
+	for (let pass = 0; pass < maxPasses && remaining > 0; pass++) {
+		nextFilled.length = 0;
+		for (let y = 0; y < height; y++) {
+			const row = y * width;
+			for (let x = 0; x < width; x++) {
+				const i = row + x;
+				if (filled[i] === 1) continue;
+				let sr = 0;
+				let sg = 0;
+				let sb = 0;
+				let wt = 0;
+				for (let dy = -1; dy <= 1; dy++) {
+					const ny = y + dy;
+					if (ny < 0 || ny >= height) continue;
+					for (let dx = -1; dx <= 1; dx++) {
+						if (dx === 0 && dy === 0) continue;
+						const nx = x + dx;
+						if (nx < 0 || nx >= width) continue;
+						const ni = ny * width + nx;
+						if (filled[ni] === 1) {
+							const w = dx === 0 || dy === 0 ? 1 : .707;
+							sr += rgb[ni * 3] * w;
+							sg += rgb[ni * 3 + 1] * w;
+							sb += rgb[ni * 3 + 2] * w;
+							wt += w;
+						}
+					}
+				}
+				if (wt > 0) {
+					rgb[i * 3] = sr / wt;
+					rgb[i * 3 + 1] = sg / wt;
+					rgb[i * 3 + 2] = sb / wt;
+					nextFilled.push(i);
+				}
+			}
+		}
+		if (nextFilled.length === 0) break;
+		for (let k = 0; k < nextFilled.length; k++) filled[nextFilled[k]] = 1;
+		remaining -= nextFilled.length;
+	}
+}
+/**
+* Runs 8-neighbor harmonic Gauss-Seidel relaxation strictly over hole pixels.
+* Produces smooth, seamless sky/wall/water/bokeh gradients even across large silhouettes.
+*/
+function relaxHarmonic(rgb, mask, width, height, iterations, bounds) {
+	const x0 = bounds ? Math.max(0, bounds.minX - 1) : 0;
+	const y0 = bounds ? Math.max(0, bounds.minY - 1) : 0;
+	const x1 = bounds ? Math.min(width - 1, bounds.maxX + 1) : width - 1;
+	const y1 = bounds ? Math.min(height - 1, bounds.maxY + 1) : height - 1;
+	for (let iter = 0; iter < iterations; iter++) {
+		const forward = (iter & 1) === 0;
+		const ys = forward ? y0 : y1;
+		const ye = forward ? y1 + 1 : y0 - 1;
+		const yStep = forward ? 1 : -1;
+		const xs = forward ? x0 : x1;
+		const xe = forward ? x1 + 1 : x0 - 1;
+		const xStep = forward ? 1 : -1;
+		for (let y = ys; y !== ye; y += yStep) {
+			const row = y * width;
+			for (let x = xs; x !== xe; x += xStep) {
+				const i = row + x;
+				if (mask[i] === 0) continue;
+				let sr = 0;
+				let sg = 0;
+				let sb = 0;
+				let wt = 0;
+				if (x > 0) {
+					const ni = i - 1;
+					sr += rgb[ni * 3];
+					sg += rgb[ni * 3 + 1];
+					sb += rgb[ni * 3 + 2];
+					wt += 1;
+				}
+				if (x < width - 1) {
+					const ni = i + 1;
+					sr += rgb[ni * 3];
+					sg += rgb[ni * 3 + 1];
+					sb += rgb[ni * 3 + 2];
+					wt += 1;
+				}
+				if (y > 0) {
+					const ni = i - width;
+					sr += rgb[ni * 3];
+					sg += rgb[ni * 3 + 1];
+					sb += rgb[ni * 3 + 2];
+					wt += 1;
+				}
+				if (y < height - 1) {
+					const ni = i + width;
+					sr += rgb[ni * 3];
+					sg += rgb[ni * 3 + 1];
+					sb += rgb[ni * 3 + 2];
+					wt += 1;
+				}
+				if (x > 0 && y > 0) {
+					const ni = i - width - 1;
+					sr += rgb[ni * 3] * .5;
+					sg += rgb[ni * 3 + 1] * .5;
+					sb += rgb[ni * 3 + 2] * .5;
+					wt += .5;
+				}
+				if (x < width - 1 && y > 0) {
+					const ni = i - width + 1;
+					sr += rgb[ni * 3] * .5;
+					sg += rgb[ni * 3 + 1] * .5;
+					sb += rgb[ni * 3 + 2] * .5;
+					wt += .5;
+				}
+				if (x > 0 && y < height - 1) {
+					const ni = i + width - 1;
+					sr += rgb[ni * 3] * .5;
+					sg += rgb[ni * 3 + 1] * .5;
+					sb += rgb[ni * 3 + 2] * .5;
+					wt += .5;
+				}
+				if (x < width - 1 && y < height - 1) {
+					const ni = i + width + 1;
+					sr += rgb[ni * 3] * .5;
+					sg += rgb[ni * 3 + 1] * .5;
+					sb += rgb[ni * 3 + 2] * .5;
+					wt += .5;
+				}
+				if (wt > 0) {
+					rgb[i * 3] = sr / wt;
+					rgb[i * 3 + 1] = sg / wt;
+					rgb[i * 3 + 2] = sb / wt;
+				}
+			}
+		}
+	}
+}
+/**
+* Upsamples hole pixel colors from a coarser level using bilinear interpolation.
+*/
+function upsampleHoleFromCoarse(coarse, fine) {
+	const { width: fw, height: fh, rgb: frgb, mask: fmask } = fine;
+	const { width: cw, height: ch, rgb: crgb } = coarse;
+	const scaleX = cw / fw;
+	const scaleY = ch / fh;
+	for (let y = 0; y < fh; y++) {
+		const cy = clamp((y + .5) * scaleY - .5, 0, ch - 1);
+		const y0 = Math.floor(cy);
+		const y1 = Math.min(ch - 1, y0 + 1);
+		const ty = cy - y0;
+		const row = y * fw;
+		for (let x = 0; x < fw; x++) {
+			const i = row + x;
+			if (fmask[i] === 0) continue;
+			const cx = clamp((x + .5) * scaleX - .5, 0, cw - 1);
+			const x0 = Math.floor(cx);
+			const x1 = Math.min(cw - 1, x0 + 1);
+			const tx = cx - x0;
+			const i00 = (y0 * cw + x0) * 3;
+			const i10 = (y0 * cw + x1) * 3;
+			const i01 = (y1 * cw + x0) * 3;
+			const i11 = (y1 * cw + x1) * 3;
+			const w00 = (1 - tx) * (1 - ty);
+			const w10 = tx * (1 - ty);
+			const w01 = (1 - tx) * ty;
+			const w11 = tx * ty;
+			frgb[i * 3] = crgb[i00] * w00 + crgb[i10] * w10 + crgb[i01] * w01 + crgb[i11] * w11;
+			frgb[i * 3 + 1] = crgb[i00 + 1] * w00 + crgb[i10 + 1] * w10 + crgb[i01 + 1] * w01 + crgb[i11 + 1] * w11;
+			frgb[i * 3 + 2] = crgb[i00 + 2] * w00 + crgb[i10 + 2] * w10 + crgb[i01 + 2] * w01 + crgb[i11 + 2] * w11;
+		}
+	}
+}
+/**
+* Computes approximate Euclidean distance from every hole pixel to the nearest
+* known pixel using a 2-pass chamfer distance transform (0 outside the mask).
+*/
+function computeHoleBorderDistance(mask, width, height) {
+	const INF = 1e6;
+	const dist = new Float32Array(width * height);
+	for (let i = 0; i < mask.length; i++) dist[i] = mask[i] === 0 ? 0 : INF;
+	for (let y = 0; y < height; y++) {
+		const row = y * width;
+		for (let x = 0; x < width; x++) {
+			const i = row + x;
+			let d = dist[i];
+			if (d === 0) continue;
+			if (x > 0 && dist[i - 1] + 1 < d) d = dist[i - 1] + 1;
+			if (y > 0 && dist[i - width] + 1 < d) d = dist[i - width] + 1;
+			if (x > 0 && y > 0 && dist[i - width - 1] + 1.414 < d) d = dist[i - width - 1] + 1.414;
+			if (x < width - 1 && y > 0 && dist[i - width + 1] + 1.414 < d) d = dist[i - width + 1] + 1.414;
+			dist[i] = d;
+		}
+	}
+	for (let y = height - 1; y >= 0; y--) {
+		const row = y * width;
+		for (let x = width - 1; x >= 0; x--) {
+			const i = row + x;
+			let d = dist[i];
+			if (d === 0) continue;
+			if (x < width - 1 && dist[i + 1] + 1 < d) d = dist[i + 1] + 1;
+			if (y < height - 1 && dist[i + width] + 1 < d) d = dist[i + width] + 1;
+			if (x < width - 1 && y < height - 1 && dist[i + width + 1] + 1.414 < d) d = dist[i + width + 1] + 1.414;
+			if (x > 0 && y < height - 1 && dist[i + width - 1] + 1.414 < d) d = dist[i + width - 1] + 1.414;
+			dist[i] = d;
+		}
+	}
+	return dist;
+}
+/**
+* Estimates the local texture standard deviation inside the clean ring surrounding
+* the masked object. Returns a value roughly in `0..80`.
+*/
+function estimateRingTextureStd(rgb, mask, width, height, bounds) {
+	const pad = clamp(Math.round(Math.max(bounds.width, bounds.height) * .25), 8, 28);
+	const x0 = Math.max(0, bounds.minX - pad);
+	const x1 = Math.min(width - 1, bounds.maxX + pad);
+	const y0 = Math.max(0, bounds.minY - pad);
+	const y1 = Math.min(height - 1, bounds.maxY + pad);
+	let diffSum = 0;
+	let count = 0;
+	const step = Math.max(1, Math.floor(Math.max(x1 - x0, y1 - y0) / 48));
+	for (let y = y0; y <= y1; y += step) {
+		const row = y * width;
+		for (let x = x0; x <= x1; x += step) {
+			const i = row + x;
+			if (mask[i] !== 0) continue;
+			if (x + 1 <= x1 && mask[i + 1] === 0) {
+				const dr = rgb[i * 3] - rgb[(i + 1) * 3];
+				const dg = rgb[i * 3 + 1] - rgb[(i + 1) * 3 + 1];
+				const db = rgb[i * 3 + 2] - rgb[(i + 1) * 3 + 2];
+				diffSum += Math.abs(dr) + Math.abs(dg) + Math.abs(db);
+				count += 3;
+			}
+			if (y + 1 <= y1 && mask[i + width] === 0) {
+				const dr = rgb[i * 3] - rgb[(i + width) * 3];
+				const dg = rgb[i * 3 + 1] - rgb[(i + width) * 3 + 1];
+				const db = rgb[i * 3 + 2] - rgb[(i + width) * 3 + 2];
+				diffSum += Math.abs(dr) + Math.abs(dg) + Math.abs(db);
+				count += 3;
+			}
+		}
+	}
+	return count > 0 ? diffSum / count : 0;
+}
+/**
+* Synthesizes crisp matching background texture over the harmonically initialized
+* hole pixels by borrowing clean local patches with the lowest boundary RGB SSD.
+* Overlapping patches are accumulated with smooth radial weights so no tile grid shows.
+*/
+function synthesizeExemplarTexture(rgb, origMask, width, height, bounds, patchRadius) {
+	const pr = clamp(Math.round(patchRadius), 2, 6);
+	const textureStrength = estimateRingTextureStd(rgb, origMask, width, height, bounds);
+	if (textureStrength < 1.2) return;
+	const blendAlpha = clamp((textureStrength - 1) / 14, .18, .78);
+	const margin = clamp(Math.round(Math.max(bounds.width, bounds.height) * .65) + 16, 20, 96);
+	const sx0 = Math.max(pr, bounds.minX - margin);
+	const sx1 = Math.min(width - 1 - pr, bounds.maxX + margin);
+	const sy0 = Math.max(pr, bounds.minY - margin);
+	const sy1 = Math.min(height - 1 - pr, bounds.maxY + margin);
+	const area = Math.max(1, (sx1 - sx0) * (sy1 - sy0));
+	const candStep = Math.max(2, Math.ceil(Math.sqrt(area / 220)));
+	const candX = [];
+	const candY = [];
+	for (let y = sy0; y <= sy1; y += candStep) for (let x = sx0; x <= sx1; x += candStep) {
+		let clean = true;
+		for (let dy = -pr; dy <= pr && clean; dy += 2) {
+			const row = (y + dy) * width;
+			for (let dx = -pr; dx <= pr; dx += 2) if (origMask[row + x + dx] !== 0) {
+				clean = false;
+				break;
+			}
+		}
+		if (clean && origMask[(y - pr) * width + (x - pr)] === 0 && origMask[(y - pr) * width + (x + pr)] === 0 && origMask[(y + pr) * width + (x - pr)] === 0 && origMask[(y + pr) * width + (x + pr)] === 0) {
+			candX.push(x);
+			candY.push(y);
+		}
+	}
+	if (candX.length === 0) return;
+	const side = pr * 2 + 1;
+	const weightLUT = new Float32Array(side * side);
+	const sigma2 = Math.max(1, pr * .72 * (pr * .72) * 2);
+	for (let dy = -pr; dy <= pr; dy++) for (let dx = -pr; dx <= pr; dx++) weightLUT[(dy + pr) * side + (dx + pr)] = Math.exp(-(dx * dx + dy * dy) / sigma2);
+	const accR = new Float32Array(width * height);
+	const accG = new Float32Array(width * height);
+	const accB = new Float32Array(width * height);
+	const accW = new Float32Array(width * height);
+	const tileStep = Math.max(2, Math.floor(pr * .85));
+	const holeCx = (bounds.minX + bounds.maxX) * .5;
+	const holeCy = (bounds.minY + bounds.maxY) * .5;
+	const maxDim = Math.max(16, Math.hypot(bounds.width, bounds.height));
+	const baseRgb = new Float32Array(rgb);
+	const sampleOffsets = [];
+	for (let dy = -pr; dy <= pr; dy += 2) for (let dx = -pr; dx <= pr; dx += 2) sampleOffsets.push([dx, dy]);
+	for (let ty = bounds.minY; ty <= bounds.maxY; ty += tileStep) for (let tx = bounds.minX; tx <= bounds.maxX; tx += tileStep) {
+		let touchesHole = false;
+		const wy0 = Math.max(0, ty - pr);
+		const wy1 = Math.min(height - 1, ty + pr);
+		const wx0 = Math.max(0, tx - pr);
+		const wx1 = Math.min(width - 1, tx + pr);
+		for (let y = wy0; y <= wy1 && !touchesHole; y++) {
+			const row = y * width;
+			for (let x = wx0; x <= wx1; x++) if (origMask[row + x] !== 0) {
+				touchesHole = true;
+				break;
+			}
+		}
+		if (!touchesHole) continue;
+		let bestIdx = 0;
+		let bestScore = 1e400;
+		for (let c = 0; c < candX.length; c++) {
+			const cx = candX[c];
+			const cy = candY[c];
+			let ssd = 0;
+			let wSum = 0;
+			for (let s = 0; s < sampleOffsets.length; s++) {
+				const ox = sampleOffsets[s][0];
+				const oy = sampleOffsets[s][1];
+				const ptx = tx + ox;
+				const pty = ty + oy;
+				if (ptx < 0 || ptx >= width || pty < 0 || pty >= height) continue;
+				const ti = pty * width + ptx;
+				const si = (cy + oy) * width + (cx + ox);
+				const w = origMask[ti] === 0 ? 2.5 : 1;
+				const dr = baseRgb[ti * 3] - baseRgb[si * 3];
+				const dg = baseRgb[ti * 3 + 1] - baseRgb[si * 3 + 1];
+				const db = baseRgb[ti * 3 + 2] - baseRgb[si * 3 + 2];
+				ssd += (dr * dr + dg * dg + db * db) * w;
+				wSum += w;
+			}
+			if (wSum === 0) continue;
+			const distNorm = Math.hypot(cx - tx, cy - ty) / maxDim;
+			const score = ssd / wSum + distNorm * 18;
+			if (score < bestScore) {
+				bestScore = score;
+				bestIdx = c;
+			}
+		}
+		const bx = candX[bestIdx];
+		const by = candY[bestIdx];
+		let meanSrcR = 0;
+		let meanSrcG = 0;
+		let meanSrcB = 0;
+		let meanDstR = 0;
+		let meanDstG = 0;
+		let meanDstB = 0;
+		let meanCnt = 0;
+		for (let s = 0; s < sampleOffsets.length; s++) {
+			const ox = sampleOffsets[s][0];
+			const oy = sampleOffsets[s][1];
+			const ptx = tx + ox;
+			const pty = ty + oy;
+			if (ptx < 0 || ptx >= width || pty < 0 || pty >= height) continue;
+			const ti = (pty * width + ptx) * 3;
+			const si = ((by + oy) * width + (bx + ox)) * 3;
+			meanDstR += baseRgb[ti];
+			meanDstG += baseRgb[ti + 1];
+			meanDstB += baseRgb[ti + 2];
+			meanSrcR += baseRgb[si];
+			meanSrcG += baseRgb[si + 1];
+			meanSrcB += baseRgb[si + 2];
+			meanCnt++;
+		}
+		const shiftR = meanCnt > 0 ? clamp((meanDstR - meanSrcR) / meanCnt, -36, 36) : 0;
+		const shiftG = meanCnt > 0 ? clamp((meanDstG - meanSrcG) / meanCnt, -36, 36) : 0;
+		const shiftB = meanCnt > 0 ? clamp((meanDstB - meanSrcB) / meanCnt, -36, 36) : 0;
+		const localGain = Math.hypot(tx - holeCx, ty - holeCy) / maxDim < .25 ? .85 : 1;
+		for (let dy = -pr; dy <= pr; dy++) {
+			const pty = ty + dy;
+			if (pty < 0 || pty >= height) continue;
+			const psy = by + dy;
+			const row = pty * width;
+			for (let dx = -pr; dx <= pr; dx++) {
+				const ptx = tx + dx;
+				if (ptx < 0 || ptx >= width) continue;
+				const ti = row + ptx;
+				if (origMask[ti] === 0) continue;
+				const psx = bx + dx;
+				const si = (psy * width + psx) * 3;
+				const wt = weightLUT[(dy + pr) * side + (dx + pr)] * localGain;
+				accR[ti] += clamp(baseRgb[si] + shiftR, 0, 255) * wt;
+				accG[ti] += clamp(baseRgb[si + 1] + shiftG, 0, 255) * wt;
+				accB[ti] += clamp(baseRgb[si + 2] + shiftB, 0, 255) * wt;
+				accW[ti] += wt;
+			}
+		}
+	}
+	for (let y = bounds.minY; y <= bounds.maxY; y++) {
+		const row = y * width;
+		for (let x = bounds.minX; x <= bounds.maxX; x++) {
+			const i = row + x;
+			if (origMask[i] === 0 || accW[i] <= 0) continue;
+			const texR = accR[i] / accW[i];
+			const texG = accG[i] / accW[i];
+			const texB = accB[i] / accW[i];
+			rgb[i * 3] = rgb[i * 3] * (1 - blendAlpha) + texR * blendAlpha;
+			rgb[i * 3 + 1] = rgb[i * 3 + 1] * (1 - blendAlpha) + texG * blendAlpha;
+			rgb[i * 3 + 2] = rgb[i * 3 + 2] * (1 - blendAlpha) + texB * blendAlpha;
+		}
+	}
+}
+/**
+* Cleanly removes painted people/objects from an RGBA pixel buffer using
+* disk mask dilation, multi-scale coarse-to-fine harmonic diffusion, local
+* exemplar patch texture synthesis, and soft feathered seam blending.
+*
+* Returns a new `Uint8ClampedArray` leaving the input buffer untouched.
+*/
+function inpaintMaskedRegion(pixels, mask, width, height, opts = {}) {
+	const out = new Uint8ClampedArray(pixels);
+	if (width <= 0 || height <= 0 || pixels.length < width * height * 4) return out;
+	if (mask.length < width * height) return out;
+	if (countMaskedPixels(mask) === 0) return out;
+	const dilation = clamp(Math.round(opts.dilation ?? 3), 0, 10);
+	const workMask = dilation > 0 ? dilateMask(mask, width, height, dilation) : new Uint8Array(mask);
+	let knownCount = 0;
+	for (let i = 0; i < width * height; i++) if (workMask[i] === 0) knownCount++;
+	if (knownCount === 0) return out;
+	const bounds = getMaskBounds(workMask, width, height);
+	if (!bounds) return out;
+	const baseRgb = new Float32Array(width * height * 3);
+	for (let i = 0; i < width * height; i++) {
+		baseRgb[i * 3] = pixels[i * 4];
+		baseRgb[i * 3 + 1] = pixels[i * 4 + 1];
+		baseRgb[i * 3 + 2] = pixels[i * 4 + 2];
+	}
+	const pyramid = [{
+		width,
+		height,
+		rgb: baseRgb,
+		mask: workMask
+	}];
+	for (let level = 0; level < 4; level++) {
+		const prev = pyramid[pyramid.length - 1];
+		if (Math.min(prev.width, prev.height) <= 24 || Math.max(prev.width, prev.height) <= 56) break;
+		const next = downsampleLevel(prev);
+		pyramid.push(next);
+	}
+	for (let levelIdx = pyramid.length - 1; levelIdx >= 0; levelIdx--) {
+		const lvl = pyramid[levelIdx];
+		if (levelIdx === pyramid.length - 1) {
+			seedHoleFromNeighbors(lvl);
+			relaxHarmonic(lvl.rgb, lvl.mask, lvl.width, lvl.height, 32);
+		} else {
+			upsampleHoleFromCoarse(pyramid[levelIdx + 1], lvl);
+			const iters = levelIdx === 0 ? clamp(Math.round(opts.iterations ?? 12), 4, 40) : 12 + levelIdx * 4;
+			const lvlBounds = levelIdx === 0 ? bounds : void 0;
+			relaxHarmonic(lvl.rgb, lvl.mask, lvl.width, lvl.height, iters, lvlBounds);
+		}
+	}
+	if (opts.textureSynthesis !== false && Math.min(width, height) >= 16) synthesizeExemplarTexture(baseRgb, workMask, width, height, bounds, clamp(Math.round(opts.patchRadius ?? 4), 2, 6));
+	const featherRadius = clamp(Math.round(opts.featherRadius ?? 3), 0, 8);
+	const borderDist = featherRadius > 0 ? computeHoleBorderDistance(workMask, width, height) : null;
+	for (let y = bounds.minY; y <= bounds.maxY; y++) {
+		const row = y * width;
+		for (let x = bounds.minX; x <= bounds.maxX; x++) {
+			const i = row + x;
+			if (workMask[i] === 0) continue;
+			const pIdx = i * 4;
+			const r = baseRgb[i * 3];
+			const g = baseRgb[i * 3 + 1];
+			const b = baseRgb[i * 3 + 2];
+			if (borderDist && borderDist[i] < featherRadius) {
+				const alpha = mask[i] === 0 ? smoothstep(borderDist[i] / (featherRadius + .5)) : 1;
+				out[pIdx] = Math.round(clamp(pixels[pIdx] * (1 - alpha) + r * alpha, 0, 255));
+				out[pIdx + 1] = Math.round(clamp(pixels[pIdx + 1] * (1 - alpha) + g * alpha, 0, 255));
+				out[pIdx + 2] = Math.round(clamp(pixels[pIdx + 2] * (1 - alpha) + b * alpha, 0, 255));
+			} else {
+				out[pIdx] = Math.round(clamp(r, 0, 255));
+				out[pIdx + 1] = Math.round(clamp(g, 0, 255));
+				out[pIdx + 2] = Math.round(clamp(b, 0, 255));
+			}
+			out[pIdx + 3] = pixels[pIdx + 3];
+		}
+	}
+	return out;
+}
 // src/components/StudioView.tsx
 var BG_SWATCHES = [
 	{
@@ -94854,7 +95555,9 @@ function LayoutWireframe({ id }) {
 		}, i))
 	});
 }
-function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = null, onClearSeed, onOpenLogin, onPublish, onViewPublicSite }) {
+function StudioView({ memories, albums, people, isAuthorizedAdmin, isSignedIn = false, mode = "admin", privateVaultUid = null, seedMemory = null, onClearSeed, onOpenLogin, onPublish, onViewPublicSite, onBack }) {
+	const isPrivateMode = mode === "private";
+	const hasStudioAccess = canUseStudio(isAuthorizedAdmin, isSignedIn, mode);
 	const [state, setState] = import_react.useState(INITIAL_SNAPSHOT);
 	const [history, setHistory] = import_react.useState([]);
 	const [future, setFuture] = import_react.useState([]);
@@ -94866,7 +95569,19 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 	const [hdEnabled, setHdEnabled] = import_react.useState(false);
 	const [imgCache, setImgCache] = import_react.useState({});
 	const canvasRef = import_react.useRef(null);
+	const maskCanvasRef = import_react.useRef(null);
+	const eraseMaskRef = import_react.useRef(null);
+	const eraseStrokeRef = import_react.useRef(null);
 	const dragRef = import_react.useRef(null);
+	const [eraseTool, setEraseTool] = import_react.useState("paint");
+	const [brushSize, setBrushSize] = import_react.useState(34);
+	const [eraseDilation, setEraseDilation] = import_react.useState(3);
+	const [maskPixelCount, setMaskPixelCount] = import_react.useState(0);
+	const [eraseBusy, setEraseBusy] = import_react.useState(false);
+	const [eraseStatus, setEraseStatus] = import_react.useState(null);
+	const [eraseError, setEraseError] = import_react.useState(null);
+	const [eraseCompareSlot, setEraseCompareSlot] = import_react.useState(null);
+	const [showingOriginal, setShowingOriginal] = import_react.useState(false);
 	const [title, setTitle] = import_react.useState("");
 	const [caption, setCaption] = import_react.useState("");
 	const [location, setLocation] = import_react.useState("");
@@ -94919,11 +95634,14 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 		setState(next);
 	};
 	import_react.useEffect(() => {
-		if (!seedMemory || !isAuthorizedAdmin) return;
+		if (!seedMemory || !hasStudioAccess) return;
 		let cancelled = false;
 		(async () => {
 			let src = resolveAssetKey(seedMemory.assetKey, seedMemory.id);
-			if (!src) src = await loadThumbnail(seedMemory.id) || await loadPublicThumbnail(seedMemory.id) || "";
+			if (!src) {
+				if (isPrivateMode && privateVaultUid) src = await loadUserPrivateThumbnail(privateVaultUid, seedMemory.id) || await loadThumbnail(seedMemory.id) || "";
+				else src = await loadThumbnail(seedMemory.id) || await loadPublicThumbnail(seedMemory.id) || "";
+			}
 			if (cancelled || !src) return;
 			commit((prev) => ({
 				...prev,
@@ -94941,11 +95659,13 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 			setCaption(seedMemory.caption || "");
 			setLocation(seedMemory.location || "");
 			setMood(seedMemory.mood || "Warm");
-			setAlbumId(seedMemory.albumId || albums[0]?.id || "");
+			setAlbumId(isPrivateMode ? "" : seedMemory.albumId || albums[0]?.id || "");
 			setTagsText((seedMemory.tags || []).join(", "));
-			setPersonIds(seedMemory.personIds || []);
+			setPersonIds(isPrivateMode ? [] : seedMemory.personIds || []);
 			if (seedMemory.soundtrack) setSoundtrack(sanitizeSoundtrack(seedMemory.soundtrack));
 			setSelectedSlotIdx(0);
+			setEraseCompareSlot(null);
+			setShowingOriginal(false);
 			onClearSeed?.();
 		})();
 		return () => {
@@ -94953,7 +95673,9 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 		};
 	}, [
 		seedMemory,
-		isAuthorizedAdmin,
+		hasStudioAccess,
+		isPrivateMode,
+		privateVaultUid,
 		albums,
 		commit,
 		onClearSeed
@@ -95191,7 +95913,10 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 	};
 	const handleAddArchiveMemory = async (mem) => {
 		let src = resolveAssetKey(mem.assetKey, mem.id);
-		if (!src) src = await loadThumbnail(mem.id) || await loadPublicThumbnail(mem.id) || "";
+		if (!src) {
+			if (isPrivateMode && privateVaultUid) src = await loadUserPrivateThumbnail(privateVaultUid, mem.id) || await loadThumbnail(mem.id) || "";
+			else src = await loadThumbnail(mem.id) || await loadPublicThumbnail(mem.id) || "";
+		}
 		if (!src) return;
 		commit((prev) => {
 			const nextSlots = [...prev.slots, {
@@ -95323,6 +96048,329 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 		const wasDragging = dragRef.current !== null;
 		dragRef.current = null;
 		if (wasDragging && hdEnabled && canvasRef.current) drawCanvas(canvasRef.current, 1, { applySharpen: true });
+	};
+	const clearEraseMask = import_react.useCallback(() => {
+		eraseMaskRef.current = null;
+		setMaskPixelCount(0);
+		setEraseError(null);
+		const mc = maskCanvasRef.current;
+		if (mc) mc.getContext("2d")?.clearRect(0, 0, mc.width, mc.height);
+	}, []);
+	const ensureEraseMaskBuffer = import_react.useCallback(() => {
+		const slot = state.slots[selectedSlotIdx];
+		if (!slot) return null;
+		const img = imgCache[slot.src];
+		if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+		const existing = eraseMaskRef.current;
+		if (existing && existing.slotId === slot.id && existing.src === slot.src) return existing;
+		const scale = Math.min(1, 900 / Math.max(img.naturalWidth, img.naturalHeight));
+		const width = Math.max(16, Math.round(img.naturalWidth * scale));
+		const height = Math.max(16, Math.round(img.naturalHeight * scale));
+		const created = {
+			slotId: slot.id,
+			src: slot.src,
+			width,
+			height,
+			mask: new Uint8Array(width * height)
+		};
+		eraseMaskRef.current = created;
+		setMaskPixelCount(0);
+		return created;
+	}, [
+		state.slots,
+		selectedSlotIdx,
+		imgCache
+	]);
+	const mapNormToActiveSlotMaskPoint = import_react.useCallback((nx, ny) => {
+		const slot = state.slots[selectedSlotIdx];
+		const rect = slotRects[selectedSlotIdx];
+		if (!slot || !rect) return null;
+		const img = imgCache[slot.src];
+		if (!img) return null;
+		const maskBuf = ensureEraseMaskBuffer();
+		if (!maskBuf) return null;
+		const w = canvasDims.width;
+		const h = canvasDims.height;
+		const visualScale = w / 1080;
+		const px = nx * w;
+		const py = ny * h;
+		let lx = px - (rect.x + rect.w / 2);
+		let ly = py - (rect.y + rect.h / 2);
+		if (rect.rotationDeg) {
+			const rad = -rect.rotationDeg * Math.PI / 180;
+			const cos = Math.cos(rad);
+			const sin = Math.sin(rad);
+			const rx = lx * cos - ly * sin;
+			const ry = lx * sin + ly * cos;
+			lx = rx;
+			ly = ry;
+		}
+		const pad = rect.polaroidFrame ? 14 * visualScale : 0;
+		const botPad = rect.polaroidFrame ? 46 * visualScale : 0;
+		const fw = rect.w - pad * 2;
+		const fh = rect.h - pad - botPad;
+		if (rect.polaroidFrame) ly -= (pad - botPad) / 2;
+		if (state.adjustments.rotateDeg) {
+			const rad = -state.adjustments.rotateDeg * Math.PI / 180;
+			const cos = Math.cos(rad);
+			const sin = Math.sin(rad);
+			const rx = lx * cos - ly * sin;
+			const ry = lx * sin + ly * cos;
+			lx = rx;
+			ly = ry;
+		}
+		if (state.adjustments.flipH) lx = -lx;
+		if (state.adjustments.flipV) ly = -ly;
+		const coverScale = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * slot.zoom;
+		const dw = img.naturalWidth * coverScale;
+		const dh = img.naturalHeight * coverScale;
+		const maxShiftX = Math.max(0, (dw - fw) / 2);
+		const maxShiftY = Math.max(0, (dh - fh) / 2);
+		const ix = (lx - slot.offsetX * maxShiftX + dw / 2) / coverScale;
+		const iy = (ly - slot.offsetY * maxShiftY + dh / 2) / coverScale;
+		if (ix < 0 || ix >= img.naturalWidth || iy < 0 || iy >= img.naturalHeight) return null;
+		return {
+			mx: ix / img.naturalWidth * maskBuf.width,
+			my: iy / img.naturalHeight * maskBuf.height,
+			maskBuf
+		};
+	}, [
+		state.slots,
+		selectedSlotIdx,
+		slotRects,
+		imgCache,
+		canvasDims,
+		state.adjustments,
+		ensureEraseMaskBuffer
+	]);
+	const renderEraseOverlay = import_react.useCallback(() => {
+		const mc = maskCanvasRef.current;
+		if (!mc) return;
+		if (mc.width !== canvasDims.width || mc.height !== canvasDims.height) {
+			mc.width = canvasDims.width;
+			mc.height = canvasDims.height;
+		}
+		const ctx = mc.getContext("2d");
+		if (!ctx) return;
+		ctx.clearRect(0, 0, mc.width, mc.height);
+		const buf = eraseMaskRef.current;
+		const slot = state.slots[selectedSlotIdx];
+		const rect = slotRects[selectedSlotIdx];
+		if (!buf || !slot || !rect || buf.slotId !== slot.id || buf.src !== slot.src) return;
+		const img = imgCache[slot.src];
+		if (!img) return;
+		const tint = document.createElement("canvas");
+		tint.width = buf.width;
+		tint.height = buf.height;
+		const tctx = tint.getContext("2d");
+		if (!tctx) return;
+		const idata = tctx.createImageData(buf.width, buf.height);
+		const data = idata.data;
+		for (let i = 0; i < buf.mask.length; i++) if (buf.mask[i] > 0) {
+			const p = i * 4;
+			data[p] = 239;
+			data[p + 1] = 68;
+			data[p + 2] = 68;
+			data[p + 3] = 148;
+		}
+		tctx.putImageData(idata, 0, 0);
+		const w = mc.width;
+		mc.height;
+		const visualScale = w / 1080;
+		const cornerR = state.radius * visualScale;
+		ctx.save();
+		ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
+		if (rect.rotationDeg) ctx.rotate(rect.rotationDeg * Math.PI / 180);
+		const pad = rect.polaroidFrame ? 14 * visualScale : 0;
+		const botPad = rect.polaroidFrame ? 46 * visualScale : 0;
+		const fx = -rect.w / 2 + pad;
+		const fy = -rect.h / 2 + pad;
+		const fw = rect.w - pad * 2;
+		const fh = rect.h - pad - botPad;
+		drawRoundedRectPath(ctx, fx, fy, fw, fh, rect.polaroidFrame ? 4 : cornerR);
+		ctx.clip();
+		ctx.translate(fx + fw / 2, fy + fh / 2);
+		if (state.adjustments.rotateDeg) ctx.rotate(state.adjustments.rotateDeg * Math.PI / 180);
+		ctx.scale(state.adjustments.flipH ? -1 : 1, state.adjustments.flipV ? -1 : 1);
+		const coverScale = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * slot.zoom;
+		const dw = img.naturalWidth * coverScale;
+		const dh = img.naturalHeight * coverScale;
+		const maxShiftX = Math.max(0, (dw - fw) / 2);
+		const maxShiftY = Math.max(0, (dh - fh) / 2);
+		ctx.drawImage(tint, -dw / 2 + slot.offsetX * maxShiftX, -dh / 2 + slot.offsetY * maxShiftY, dw, dh);
+		ctx.restore();
+	}, [
+		canvasDims,
+		state,
+		selectedSlotIdx,
+		slotRects,
+		imgCache
+	]);
+	import_react.useEffect(() => {
+		if (activeTab === "erase") renderEraseOverlay();
+		else if (maskCanvasRef.current) maskCanvasRef.current.getContext("2d")?.clearRect(0, 0, maskCanvasRef.current.width, maskCanvasRef.current.height);
+	}, [activeTab, renderEraseOverlay]);
+	import_react.useEffect(() => {
+		const slot = state.slots[selectedSlotIdx];
+		if (eraseMaskRef.current && (!slot || eraseMaskRef.current.slotId !== slot.id)) clearEraseMask();
+	}, [
+		selectedSlotIdx,
+		state.slots,
+		clearEraseMask
+	]);
+	const handleErasePointerDown = (e) => {
+		if (eraseBusy) return;
+		const { nx, ny } = getCanvasNormPoint(e);
+		const hit = mapNormToActiveSlotMaskPoint(nx, ny);
+		if (!hit) {
+			const px = nx * canvasDims.width;
+			const py = ny * canvasDims.height;
+			const otherIdx = slotRects.findIndex((r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h);
+			if (otherIdx >= 0 && otherIdx !== selectedSlotIdx) setSelectedSlotIdx(otherIdx);
+			return;
+		}
+		const maskRadius = Math.max(4, brushSize / 1080 * Math.max(hit.maskBuf.width, hit.maskBuf.height) * .9);
+		stampLineOnMask(hit.maskBuf.mask, hit.maskBuf.width, hit.maskBuf.height, hit.mx, hit.my, hit.mx, hit.my, maskRadius, eraseTool === "paint" ? 1 : 0);
+		eraseStrokeRef.current = {
+			lastX: hit.mx,
+			lastY: hit.my
+		};
+		setMaskPixelCount(countMaskedPixels(hit.maskBuf.mask));
+		setEraseStatus(null);
+		setEraseError(null);
+		renderEraseOverlay();
+		e.currentTarget.setPointerCapture(e.pointerId);
+	};
+	const handleErasePointerMove = (e) => {
+		const stroke = eraseStrokeRef.current;
+		if (!stroke || eraseBusy) return;
+		const { nx, ny } = getCanvasNormPoint(e);
+		const hit = mapNormToActiveSlotMaskPoint(nx, ny);
+		if (!hit) return;
+		const maskRadius = Math.max(4, brushSize / 1080 * Math.max(hit.maskBuf.width, hit.maskBuf.height) * .9);
+		stampLineOnMask(hit.maskBuf.mask, hit.maskBuf.width, hit.maskBuf.height, stroke.lastX, stroke.lastY, hit.mx, hit.my, maskRadius, eraseTool === "paint" ? 1 : 0);
+		stroke.lastX = hit.mx;
+		stroke.lastY = hit.my;
+		renderEraseOverlay();
+	};
+	const handleErasePointerUp = () => {
+		if (!eraseStrokeRef.current) return;
+		eraseStrokeRef.current = null;
+		if (eraseMaskRef.current) setMaskPixelCount(countMaskedPixels(eraseMaskRef.current.mask));
+	};
+	const handleApplyObjectRemoval = async () => {
+		const slot = state.slots[selectedSlotIdx];
+		const buf = eraseMaskRef.current;
+		if (!slot || !buf || buf.slotId !== slot.id || countMaskedPixels(buf.mask) === 0) {
+			setEraseError("Paint over a background person or object first, then tap Remove.");
+			return;
+		}
+		const img = imgCache[slot.src];
+		if (!img) return;
+		setEraseBusy(true);
+		setEraseError(null);
+		setEraseStatus(null);
+		await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+		try {
+			const workW = buf.width;
+			const workH = buf.height;
+			const workCanvas = document.createElement("canvas");
+			workCanvas.width = workW;
+			workCanvas.height = workH;
+			const wctx = workCanvas.getContext("2d");
+			if (!wctx) throw new Error("Could not initialize image canvas.");
+			wctx.drawImage(img, 0, 0, workW, workH);
+			const repaired = inpaintMaskedRegion(wctx.getImageData(0, 0, workW, workH).data, buf.mask, workW, workH, {
+				dilation: eraseDilation,
+				iterations: 16,
+				patchRadius: 4,
+				featherRadius: 3,
+				textureSynthesis: true
+			});
+			wctx.putImageData(new ImageData(new Uint8ClampedArray(repaired), workW, workH), 0, 0);
+			const fullCanvas = document.createElement("canvas");
+			const outW = img.naturalWidth;
+			const outH = img.naturalHeight;
+			fullCanvas.width = outW;
+			fullCanvas.height = outH;
+			const fctx = fullCanvas.getContext("2d");
+			if (!fctx) throw new Error("Could not initialize export canvas.");
+			fctx.drawImage(img, 0, 0, outW, outH);
+			const expanded = eraseDilation > 0 ? dilateMask(buf.mask, workW, workH, eraseDilation) : buf.mask;
+			const alphaMask = document.createElement("canvas");
+			alphaMask.width = workW;
+			alphaMask.height = workH;
+			const actx = alphaMask.getContext("2d");
+			if (actx) {
+				const mImg = actx.createImageData(workW, workH);
+				for (let i = 0; i < expanded.length; i++) {
+					const p = i * 4;
+					mImg.data[p] = 255;
+					mImg.data[p + 1] = 255;
+					mImg.data[p + 2] = 255;
+					mImg.data[p + 3] = expanded[i] > 0 ? 255 : 0;
+				}
+				actx.putImageData(mImg, 0, 0);
+				const patchCanvas = document.createElement("canvas");
+				patchCanvas.width = outW;
+				patchCanvas.height = outH;
+				const pctx = patchCanvas.getContext("2d");
+				if (pctx) {
+					pctx.imageSmoothingEnabled = true;
+					pctx.imageSmoothingQuality = "high";
+					pctx.drawImage(workCanvas, 0, 0, outW, outH);
+					pctx.globalCompositeOperation = "destination-in";
+					pctx.drawImage(alphaMask, 0, 0, outW, outH);
+					fctx.drawImage(patchCanvas, 0, 0);
+				}
+			} else fctx.drawImage(workCanvas, 0, 0, outW, outH);
+			const cleanedSrc = fullCanvas.toDataURL("image/jpeg", hdEnabled ? .95 : .91);
+			await new Promise((resolve) => {
+				const nextImg = new Image();
+				nextImg.onload = () => {
+					setImgCache((prev) => ({
+						...prev,
+						[cleanedSrc]: nextImg
+					}));
+					resolve();
+				};
+				nextImg.onerror = () => resolve();
+				nextImg.src = cleanedSrc;
+			});
+			const originalSrc = eraseCompareSlot && eraseCompareSlot.slotId === slot.id ? eraseCompareSlot.originalSrc : slot.src;
+			commit((prev) => ({
+				...prev,
+				slots: prev.slots.map((s) => s.id === slot.id ? {
+					...s,
+					src: cleanedSrc
+				} : s)
+			}));
+			setEraseCompareSlot({
+				slotId: slot.id,
+				originalSrc,
+				cleanedSrc
+			});
+			setShowingOriginal(false);
+			clearEraseMask();
+			setEraseStatus("Removed cleanly. Paint again for another pass or use Undo anytime.");
+		} catch (err) {
+			setEraseError(err?.message || "Could not clean the selected region. Try a smaller area.");
+		} finally {
+			setEraseBusy(false);
+		}
+	};
+	const handleToggleCompareOriginal = () => {
+		if (!eraseCompareSlot) return;
+		if (!state.slots.find((s) => s.id === eraseCompareSlot.slotId)) return;
+		const nextShowOrig = !showingOriginal;
+		setShowingOriginal(nextShowOrig);
+		setState((prev) => ({
+			...prev,
+			slots: prev.slots.map((s) => s.id === eraseCompareSlot.slotId ? {
+				...s,
+				src: nextShowOrig ? eraseCompareSlot.originalSrc : eraseCompareSlot.cleanedSrc
+			} : s)
+		}));
 	};
 	const fetchViralAsiaMusic = import_react.useCallback(async (regionOverride, isMore = false) => {
 		const targetRegion = regionOverride || musicRegion;
@@ -95530,12 +96578,14 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 		setPublishedSuccess(null);
 		const validation = validateStudioPostPayload({
 			isAuthorizedAdmin,
+			isSignedIn,
+			mode,
 			title,
 			slotCount: state.slots.length,
 			hasRenderedImage: Boolean(canvasRef.current && state.slots.length > 0)
 		});
 		if (!validation.ok) {
-			setPublishError(validation.error || "Cannot publish yet.");
+			setPublishError(validation.error || "Cannot save yet.");
 			setActiveTab("post");
 			return;
 		}
@@ -95554,14 +96604,14 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 				capturedAt,
 				location: location.trim(),
 				mood: mood.trim() || "Warm",
-				albumId: albumId || null,
+				albumId: isPrivateMode ? null : albumId || null,
 				tags: normalizeTags([
 					...tagsText.split(","),
 					...state.slots.length > 1 ? ["collage"] : [],
 					...cleanTrack ? ["music"] : [],
 					...hdEnabled ? ["hd"] : []
 				]),
-				personIds,
+				personIds: isPrivateMode ? [] : personIds,
 				faces: [],
 				isFavorite: false,
 				durationSec: 0,
@@ -95569,7 +96619,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 				width: canvasDims.width,
 				height: canvasDims.height,
 				cameraLabel: getHdCameraLabel(state.slots.length, hdEnabled),
-				assetKey: `cloud:${id}`,
+				assetKey: isPrivateMode ? `vault:${id}` : `cloud:${id}`,
 				hasCloudThumb: true,
 				cloudSynced: false,
 				checksum: simpleChecksum(`${id}:${title}:${state.slots.length}:${hdEnabled ? "hd" : "sd"}`),
@@ -95578,14 +96628,14 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 				updatedAtMs: Date.now()
 			};
 			await onPublish(memory, thumbDataUrl, hdBlob);
-			setPublishedSuccess(`"${memory.title}"${hdEnabled ? " (HD)" : ""} is now posted on the home page.`);
+			setPublishedSuccess(isPrivateMode ? `"${memory.title}"${hdEnabled ? " (HD)" : ""} is now saved in your private Gallery.` : `"${memory.title}"${hdEnabled ? " (HD)" : ""} is now posted on the home page.`);
 		} catch (err) {
-			setPublishError(err?.message || "Failed to publish your creation.");
+			setPublishError(err?.message || "Failed to save your creation.");
 		} finally {
 			setPublishing(false);
 		}
 	};
-	if (!canUseAdminStudio(isAuthorizedAdmin)) return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+	if (!hasStudioAccess) return /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 		className: "mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-[#0F172A]",
 		children: [
 			/* @__PURE__ */ import_jsx_runtime.jsx("div", {
@@ -95594,11 +96644,11 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("h2", {
 				className: "font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100",
-				children: "Admin Access Required"
+				children: isPrivateMode ? "Sign In Required" : "Admin Access Required"
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsx("p", {
 				className: "mt-2 text-sm text-slate-500 dark:text-slate-400",
-				children: "Only authorized administrators can use the collage editor, attach trending Asian music, and post edits to the main webpage."
+				children: isPrivateMode ? "Sign in with your Gmail account to open Photo Studio, remove people from backgrounds, and save edits privately to your Gallery." : "Only authorized administrators can use the collage editor, attach trending Asian music, and post edits to the main webpage."
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "mt-5 flex items-center justify-center gap-2",
@@ -95606,10 +96656,10 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 					type: "button",
 					onClick: onOpenLogin,
 					className: "rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]",
-					children: "Sign in as Admin"
+					children: isPrivateMode ? "Sign In" : "Sign in as Admin"
 				}), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
-					onClick: onViewPublicSite,
+					onClick: onBack || onViewPublicSite,
 					className: "rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800",
 					children: "Back to Public Page"
 				})]
@@ -95630,13 +96680,22 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 				className: "flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800",
-				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
-					className: "font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100",
-					children: "Creative Studio"
-				}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
-					className: "mt-0.5 text-xs text-slate-500 dark:text-slate-400",
-					children: "Build collages, fine-tune color, layer text, attach viral Asian music, and post straight to the main webpage."
-				})] }), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+				children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+					className: "flex items-start gap-3",
+					children: [onBack && /* @__PURE__ */ import_jsx_runtime.jsx("button", {
+						type: "button",
+						onClick: onBack,
+						"aria-label": "Back to Gallery",
+						className: "mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800",
+						children: /* @__PURE__ */ import_jsx_runtime.jsx(ArrowLeft, { className: "h-4 w-4" })
+					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("h1", {
+						className: "font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100",
+						children: isPrivateMode ? "Photo Studio" : "Creative Studio"
+					}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+						className: "mt-0.5 text-xs text-slate-500 dark:text-slate-400",
+						children: isPrivateMode ? "Build collages, erase background people & objects, fine-tune color, add text, HD & music — saved privately to your Gallery." : "Build collages, erase background people & objects, fine-tune color, layer text, attach viral Asian music, and post straight to the home page."
+					})] })]
+				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "flex flex-wrap items-center gap-2",
 					children: [
 						/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -95711,7 +96770,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 							},
 							disabled: publishing,
 							className: "inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap",
-							children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3.5 w-3.5 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? "Publishing…" : "Post to Home Page" })]
+							children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-3.5 w-3.5 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? isPrivateMode ? "Saving…" : "Publishing…" : isPrivateMode ? "Save to My Gallery" : "Post to Home Page" })]
 						})
 					]
 				})]
@@ -95720,9 +96779,9 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 				className: "flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200",
 				children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishedSuccess }), /* @__PURE__ */ import_jsx_runtime.jsx("button", {
 					type: "button",
-					onClick: onViewPublicSite,
+					onClick: onBack || onViewPublicSite,
 					className: "font-semibold underline hover:no-underline",
-					children: "View Main Webpage"
+					children: isPrivateMode ? "Back to My Gallery" : "View Main Webpage"
 				})]
 			}),
 			/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
@@ -95733,18 +96792,29 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 						className: "rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 dark:border-slate-800 dark:bg-[#080C13]",
 						children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 							className: "relative mx-auto flex max-h-[68vh] items-center justify-center overflow-hidden rounded-lg",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
-								ref: canvasRef,
-								onPointerDown: handlePointerDown,
-								onPointerMove: handlePointerMove,
-								onPointerUp: handlePointerUp,
-								onPointerCancel: handlePointerUp,
-								"aria-label": "Live photo and collage editor canvas",
-								className: "max-h-[64vh] max-w-full cursor-grab active:cursor-grabbing rounded shadow-sm touch-none",
-								style: {
-									width: "auto",
-									height: "auto"
-								}
+							children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "relative inline-flex max-h-[64vh] max-w-full items-center justify-center",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
+									ref: canvasRef,
+									onPointerDown: activeTab === "erase" ? void 0 : handlePointerDown,
+									onPointerMove: activeTab === "erase" ? void 0 : handlePointerMove,
+									onPointerUp: activeTab === "erase" ? void 0 : handlePointerUp,
+									onPointerCancel: activeTab === "erase" ? void 0 : handlePointerUp,
+									"aria-label": "Live photo and collage editor canvas",
+									className: "max-h-[64vh] max-w-full cursor-grab active:cursor-grabbing rounded shadow-sm touch-none",
+									style: {
+										width: "auto",
+										height: "auto"
+									}
+								}), activeTab === "erase" && state.slots.length > 0 && /* @__PURE__ */ import_jsx_runtime.jsx("canvas", {
+									ref: maskCanvasRef,
+									onPointerDown: handleErasePointerDown,
+									onPointerMove: handleErasePointerMove,
+									onPointerUp: handleErasePointerUp,
+									onPointerCancel: handleErasePointerUp,
+									"aria-label": "Paint over people or objects in the background to remove",
+									className: "absolute inset-0 h-full w-full cursor-crosshair rounded touch-none"
+								})]
 							}), state.slots.length === 0 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 								className: "pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center",
 								children: [
@@ -95755,7 +96825,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 									}),
 									/* @__PURE__ */ import_jsx_runtime.jsx("div", {
 										className: "text-xs text-slate-500 dark:text-slate-400",
-										children: "Upload up to 4 photos from your device or choose from your archive."
+										children: isPrivateMode ? "Upload up to 4 photos from your device or choose from your private Gallery." : "Upload up to 4 photos from your device or choose from your archive."
 									})
 								]
 							})]
@@ -95776,7 +96846,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 									" slot",
 									maxSlots === 1 ? "" : "s"
 								]
-							}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Drag canvas to pan photos or move selected text & stamps" })]
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: activeTab === "erase" ? "Paint directly over background people or objects, then click Remove" : "Drag canvas to pan photos or move selected text & stamps" })]
 						})]
 					}), soundtrack && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "space-y-1.5",
@@ -95793,7 +96863,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 				}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 					className: "lg:col-span-5 xl:col-span-4 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A] overflow-hidden",
 					children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
-						className: "grid grid-cols-5 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-900/60",
+						className: "grid grid-cols-6 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-900/60",
 						children: [
 							{
 								id: "layout",
@@ -95804,6 +96874,11 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 								id: "adjust",
 								label: "Adjust",
 								icon: SlidersVertical
+							},
+							{
+								id: "erase",
+								label: "Erase",
+								icon: Eraser
 							},
 							{
 								id: "text",
@@ -95817,7 +96892,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 							},
 							{
 								id: "post",
-								label: "Post",
+								label: isPrivateMode ? "Save" : "Post",
 								icon: Send
 							}
 						].map((t) => {
@@ -95833,6 +96908,126 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 					}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 						className: "max-h-[72vh] overflow-y-auto p-4 space-y-5",
 						children: [
+							activeTab === "erase" && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+								className: "space-y-4",
+								children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "text-xs font-semibold text-slate-900 dark:text-slate-100",
+									children: "Remove People & Objects"
+								}), /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+									className: "mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400",
+									children: "Brush loosely over any person, photobomber, or unwanted object in the background, then tap Remove for a clean background fill."
+								})] }), state.slots.length === 0 ? /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+									className: "rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400",
+									children: "Add a photo first from the Layout tab to use the eraser brush."
+								}) : /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
+									state.slots.length > 1 && /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-1.5",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "text-[11px] font-medium text-slate-600 dark:text-slate-400",
+											children: "Active Collage Slot"
+										}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+											className: "grid grid-cols-4 gap-1.5",
+											children: state.slots.map((s, idx) => /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+												type: "button",
+												onClick: () => setSelectedSlotIdx(idx),
+												className: `rounded-md border px-2 py-1 text-[11px] font-medium ${idx === selectedSlotIdx ? "border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-400"}`,
+												children: ["Slot ", idx + 1]
+											}, s.id))
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-2 gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => setEraseTool("paint"),
+											className: `inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${eraseTool === "paint" ? "border-red-500 bg-red-50 text-red-700 dark:border-red-400 dark:bg-red-500/15 dark:text-red-300" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Eraser, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Paint to Remove" })]
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: () => setEraseTool("unmask"),
+											className: `inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${eraseTool === "unmask" ? "border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-[#2563EB]/20 dark:text-[#93C5FD]" : "border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"}`,
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(RotateCcw, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Restore Mask" })]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "space-y-1",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between text-[11px]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "font-medium text-slate-600 dark:text-slate-400",
+													children: "Brush Size"
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums text-slate-700 dark:text-slate-300",
+													children: [brushSize, " px"]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 10,
+												max: 90,
+												value: brushSize,
+												onChange: (e) => setBrushSize(Number(e.target.value)),
+												className: "w-full accent-[#1E40AF]"
+											})]
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+											className: "space-y-1",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+												className: "flex items-center justify-between text-[11px]",
+												children: [/* @__PURE__ */ import_jsx_runtime.jsx("span", {
+													className: "font-medium text-slate-600 dark:text-slate-400",
+													children: "Shadow & Edge Expand"
+												}), /* @__PURE__ */ import_jsx_runtime.jsxs("span", {
+													className: "font-mono tabular-nums text-slate-700 dark:text-slate-300",
+													children: [eraseDilation, " px"]
+												})]
+											}), /* @__PURE__ */ import_jsx_runtime.jsx("input", {
+												type: "range",
+												min: 0,
+												max: 6,
+												value: eraseDilation,
+												onChange: (e) => setEraseDilation(Number(e.target.value)),
+												className: "w-full accent-[#1E40AF]"
+											})]
+										})]
+									}),
+									eraseError && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
+										children: eraseError
+									}),
+									eraseStatus && /* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300",
+										children: eraseStatus
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+										type: "button",
+										onClick: () => void handleApplyObjectRemoval(),
+										disabled: eraseBusy || maskPixelCount === 0,
+										className: "flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
+										children: [eraseBusy ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Sparkles, { className: "h-4 w-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: eraseBusy ? "Removing cleanly…" : "Remove People / Objects" })]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
+										className: "grid grid-cols-2 gap-2",
+										children: [/* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: clearEraseMask,
+											disabled: maskPixelCount === 0 || eraseBusy,
+											className: "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Trash2, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: "Clear Mask" })]
+										}), /* @__PURE__ */ import_jsx_runtime.jsxs("button", {
+											type: "button",
+											onClick: handleToggleCompareOriginal,
+											disabled: !eraseCompareSlot || eraseBusy,
+											className: "inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800",
+											children: [/* @__PURE__ */ import_jsx_runtime.jsx(Eye, { className: "h-3.5 w-3.5" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: showingOriginal ? "Show Cleaned" : "Compare Before" })]
+										})]
+									}),
+									/* @__PURE__ */ import_jsx_runtime.jsx("p", {
+										className: "text-[11px] leading-relaxed text-slate-500 dark:text-slate-400",
+										children: "Tip: Remove large crowds in two quick passes for the cleanest result. Only the brushed zone is blended — untouched areas keep full HD detail."
+									})
+								] })]
+							}),
 							activeTab === "layout" && /* @__PURE__ */ import_jsx_runtime.jsxs(import_jsx_runtime.Fragment, { children: [
 								/* @__PURE__ */ import_jsx_runtime.jsxs("div", {
 									className: "space-y-2",
@@ -96870,7 +98065,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 												onChange: (e) => setCapturedAt(e.target.value),
 												className: "w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
 											})] }),
-											/* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
+											!isPrivateMode && /* @__PURE__ */ import_jsx_runtime.jsxs("div", { children: [/* @__PURE__ */ import_jsx_runtime.jsx("label", {
 												className: "block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1",
 												children: "Album"
 											}), /* @__PURE__ */ import_jsx_runtime.jsxs("select", {
@@ -96945,7 +98140,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 										onClick: handlePublish,
 										disabled: publishing,
 										className: "flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]",
-										children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-4 w-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? "Publishing to Main Page…" : "Publish to Main Webpage" })]
+										children: [publishing ? /* @__PURE__ */ import_jsx_runtime.jsx(LoaderCircle, { className: "h-4 w-4 animate-spin" }) : /* @__PURE__ */ import_jsx_runtime.jsx(Send, { className: "h-4 w-4" }), /* @__PURE__ */ import_jsx_runtime.jsx("span", { children: publishing ? isPrivateMode ? "Saving to My Gallery…" : "Publishing to Main Page…" : isPrivateMode ? "Save to My Gallery" : "Post to Home Page" })]
 									})
 								]
 							})
@@ -96983,7 +98178,10 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 							type: "button",
 							onClick: () => void handleAddArchiveMemory(m),
 							className: "group overflow-hidden rounded-lg border border-slate-200 text-left hover:border-[#1E40AF] dark:border-slate-800 dark:hover:border-[#60A5FA]",
-							children: [/* @__PURE__ */ import_jsx_runtime.jsx(ArchiveThumb, { mem: m }), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+							children: [/* @__PURE__ */ import_jsx_runtime.jsx(ArchiveThumb, {
+								mem: m,
+								privateVaultUid: isPrivateMode ? privateVaultUid : null
+							}), /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 								className: "truncate px-2 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200",
 								children: m.title
 							})]
@@ -96994,7 +98192,7 @@ function StudioView({ memories, albums, people, isAuthorizedAdmin, seedMemory = 
 		]
 	});
 }
-function ArchiveThumb({ mem }) {
+function ArchiveThumb({ mem, privateVaultUid = null }) {
 	const direct = resolveAssetKey(mem.assetKey, mem.id);
 	const [src, setSrc] = import_react.useState(direct);
 	import_react.useEffect(() => {
@@ -97004,18 +98202,31 @@ function ArchiveThumb({ mem }) {
 			return;
 		}
 		(async () => {
+			if (privateVaultUid) {
+				const priv = await loadUserPrivateThumbnail(privateVaultUid, mem.id);
+				if (active && priv) {
+					setSrc(priv);
+					return;
+				}
+			}
 			const local = await loadThumbnail(mem.id);
 			if (active && local) {
 				setSrc(local);
 				return;
 			}
-			const cloud = await loadPublicThumbnail(mem.id);
-			if (active && cloud) setSrc(cloud);
+			if (!privateVaultUid) {
+				const cloud = await loadPublicThumbnail(mem.id);
+				if (active && cloud) setSrc(cloud);
+			}
 		})();
 		return () => {
 			active = false;
 		};
-	}, [mem.id, direct]);
+	}, [
+		mem.id,
+		direct,
+		privateVaultUid
+	]);
 	return /* @__PURE__ */ import_jsx_runtime.jsx("div", {
 		className: "aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden",
 		children: src ? /* @__PURE__ */ import_jsx_runtime.jsx("img", {
@@ -97115,6 +98326,8 @@ function App() {
 	const [paletteOpen, setPaletteOpen] = import_react.useState(false);
 	const [uploadOpen, setUploadOpen] = import_react.useState(false);
 	const [privateUploadOpen, setPrivateUploadOpen] = import_react.useState(false);
+	const [privateStudioOpen, setPrivateStudioOpen] = import_react.useState(false);
+	const [privateStudioSeedMemory, setPrivateStudioSeedMemory] = import_react.useState(null);
 	const [loginOpen, setLoginOpen] = import_react.useState(false);
 	const [activeMemoryId, setActiveMemoryId] = import_react.useState(null);
 	const [publicSelection, setPublicSelection] = import_react.useState(null);
@@ -97990,9 +99203,15 @@ function App() {
 			onOpenLogin: () => setLoginOpen(true),
 			onOpenAdminConsole: () => setAppMode("admin"),
 			onOpenPrivateUpload: () => setPrivateUploadOpen(true),
+			onOpenPrivateStudio: () => {
+				setPrivateStudioSeedMemory(null);
+				setPrivateStudioOpen(true);
+			},
 			onTogglePrivateFavorite: handleTogglePrivateFavorite,
 			onDeletePrivateMemory: handleDeletePrivateMemory,
 			onSignOut: async () => {
+				setPrivateStudioOpen(false);
+				setPrivateStudioSeedMemory(null);
 				await signOutUser();
 				showToast("Signed out.");
 			},
@@ -98008,6 +99227,10 @@ function App() {
 			isPrivateOwned: Boolean(publicActiveItem?.isPrivateOwned),
 			onToggleFavorite: handleTogglePrivateFavorite,
 			onDeleteMemory: handleDeletePrivateMemory,
+			onEditInStudio: isNonAdminSignedIn ? (mem) => {
+				setPrivateStudioSeedMemory(mem);
+				setPrivateStudioOpen(true);
+			} : void 0,
 			onClose: () => setPublicSelection(null),
 			onPrev: galleryItems.length > 1 && publicMemoryIndex >= 0 ? () => {
 				const prev = galleryItems[(publicMemoryIndex - 1 + galleryItems.length) % galleryItems.length];
@@ -98031,6 +99254,30 @@ function App() {
 			privateMode: true,
 			onClose: () => setPrivateUploadOpen(false),
 			onCreated: handleCreatePrivateMemory
+		}),
+		isNonAdminSignedIn && privateStudioOpen && /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+			className: "fixed inset-0 z-50 overflow-y-auto bg-[#F6F7F9] dark:bg-[#0B0F17]",
+			children: /* @__PURE__ */ import_jsx_runtime.jsx("div", {
+				className: "mx-auto w-full max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8",
+				children: /* @__PURE__ */ import_jsx_runtime.jsx(StudioView, {
+					mode: "private",
+					isAuthorizedAdmin: false,
+					isSignedIn: Boolean(authUser?.uid),
+					privateVaultUid: authUser?.uid || null,
+					memories: privateMemories,
+					albums: [],
+					people: [],
+					seedMemory: privateStudioSeedMemory,
+					onClearSeed: () => setPrivateStudioSeedMemory(null),
+					onOpenLogin: () => setLoginOpen(true),
+					onPublish: async (mem, thumbDataUrl, hdBlob) => {
+						await handleCreatePrivateMemory(mem, thumbDataUrl, hdBlob);
+						showToast(`"${mem.title}" saved to your private Gallery.`);
+					},
+					onBack: () => setPrivateStudioOpen(false),
+					onViewPublicSite: () => setPrivateStudioOpen(false)
+				})
+			})
 		}),
 		/* @__PURE__ */ import_jsx_runtime.jsx(LoginModal, {
 			open: loginOpen,

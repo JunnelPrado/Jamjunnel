@@ -11,6 +11,7 @@ import {
   Maximize2,
   Minimize2,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { Album, Memory } from '../types';
@@ -28,6 +29,7 @@ interface PublicLightboxModalProps {
   isPrivateOwned?: boolean;
   onToggleFavorite?: (memory: Memory) => void;
   onDeleteMemory?: (memoryId: string) => void;
+  onEditInStudio?: (memory: Memory) => void;
   onClose: () => void;
   onPrev?: () => void;
   onNext?: () => void;
@@ -69,6 +71,7 @@ export function PublicLightboxModal({
   isPrivateOwned = false,
   onToggleFavorite,
   onDeleteMemory,
+  onEditInStudio,
   onClose,
   onPrev,
   onNext,
@@ -523,20 +526,33 @@ export function PublicLightboxModal({
             </div>
           )}
 
-          {isPrivateOwned && (onToggleFavorite || onDeleteMemory) && (
-            <div className="mt-auto flex items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-              {onToggleFavorite ? (
-                <button
-                  type="button"
-                  onClick={() => onToggleFavorite(memory)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <Heart className={`h-3.5 w-3.5 ${memory.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
-                  <span>{memory.isFavorite ? 'Favorited' : 'Favorite'}</span>
-                </button>
-              ) : (
-                <span />
-              )}
+          {isPrivateOwned && (onToggleFavorite || onDeleteMemory || (onEditInStudio && !isVideo)) && (
+            <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-2">
+                {onToggleFavorite && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleFavorite(memory)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Heart className={`h-3.5 w-3.5 ${memory.isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
+                    <span>{memory.isFavorite ? 'Favorited' : 'Favorite'}</span>
+                  </button>
+                )}
+                {onEditInStudio && !isVideo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onEditInStudio(memory);
+                      handleClose();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E40AF]/30 bg-[#1E40AF]/10 px-3 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-[#1E40AF]/15 dark:border-[#60A5FA]/30 dark:bg-[#2563EB]/20 dark:text-[#93C5FD]"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    <span>Edit in Studio</span>
+                  </button>
+                )}
+              </div>
               {onDeleteMemory && (
                 <button
                   type="button"

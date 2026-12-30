@@ -5,6 +5,7 @@ import {
   buildCssFilterString,
   canAttachMusicToPost,
   canUseAdminStudio,
+  canUseStudio,
   computeCollageRects,
   computeHdTargetSize,
   computeUnsharpMask,
@@ -61,6 +62,36 @@ describe('admin studio access gating', () => {
         isAuthorizedAdmin: true,
         title: 'Weekend Collage',
         slotCount: 3,
+        hasRenderedImage: true,
+      }).ok,
+      true
+    );
+  });
+
+  it('allows private Photo Studio only for signed-in users without granting admin access', () => {
+    assert.equal(canUseStudio(false, false, 'private'), false);
+    assert.equal(canUseStudio(false, true, 'private'), true);
+    assert.equal(canUseStudio(false, true, 'admin'), false);
+    assert.equal(canUseStudio(true, false, 'admin'), true);
+
+    assert.equal(
+      validateStudioPostPayload({
+        isAuthorizedAdmin: false,
+        isSignedIn: false,
+        mode: 'private',
+        title: 'Beach Edit',
+        slotCount: 1,
+        hasRenderedImage: true,
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateStudioPostPayload({
+        isAuthorizedAdmin: false,
+        isSignedIn: true,
+        mode: 'private',
+        title: 'Beach Edit',
+        slotCount: 1,
         hasRenderedImage: true,
       }).ok,
       true

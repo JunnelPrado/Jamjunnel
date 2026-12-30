@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   Check,
   Download,
+  Eraser,
   ExternalLink,
+  Eye,
   FlipHorizontal2,
   FlipVertical2,
   ImagePlus,
@@ -33,7 +36,7 @@ import {
   ASPECT_RATIO_DIMENSIONS,
   ASIA_MUSIC_REGIONS,
   buildCssFilterString,
-  canUseAdminStudio,
+  canUseStudio,
   COLLAGE_LAYOUTS,
   computeCollageRects,
   computeUnsharpMask,
@@ -49,10 +52,21 @@ import {
   type CollageLayoutId,
   type FilterPresetId,
   type ImageAdjustments,
+  type StudioMode,
 } from '../utils/studio';
+import {
+  countMaskedPixels,
+  dilateMask,
+  inpaintMaskedRegion,
+  stampLineOnMask,
+} from '../utils/objectRemover';
 import { makeId, normalizeTags, resolveAssetKey, simpleChecksum } from '../utils/archive';
 import { compressImageToDataUrl, loadThumbnail } from '../lib/mediaVault';
-import { loadPublicThumbnail, MAX_CLOUD_VIDEO_BYTES } from '../lib/firebase';
+import {
+  loadPublicThumbnail,
+  loadUserPrivateThumbnail,
+  MAX_CLOUD_VIDEO_BYTES,
+} from '../lib/firebase';
 import { SoundtrackPlayer } from './SoundtrackPlayer';
 
 interface StudioSlot {
@@ -106,18 +120,22 @@ interface MusicTrackCandidate extends MemorySoundtrack {
   key: string;
 }
 
-type StudioTab = 'layout' | 'adjust' | 'text' | 'music' | 'post';
+type StudioTab = 'layout' | 'adjust' | 'text' | 'erase' | 'music' | 'post';
 
 interface StudioViewProps {
   memories: Memory[];
   albums: Album[];
   people: Person[];
   isAuthorizedAdmin: boolean;
+  isSignedIn?: boolean;
+  mode?: StudioMode;
+  privateVaultUid?: string | null;
   seedMemory?: Memory | null;
   onClearSeed?: () => void;
   onOpenLogin: () => void;
   onPublish: (memory: Memory, thumbDataUrl: string, hdBlob?: Blob) => Promise<void>;
   onViewPublicSite: () => void;
+  onBack?: () => void;
 }
 
 const BG_SWATCHES = [
@@ -277,12 +295,19 @@ export function StudioView({
   albums,
   people,
   isAuthorizedAdmin,
+  isSignedIn = false,
+  mode = 'admin',
+  privateVaultUid = null,
   seedMemory = null,
   onClearSeed,
   onOpenLogin,
   onPublish,
   onViewPublicSite,
+  onBack,
 }: StudioViewProps) {
+  const isPrivateMode = mode === 'private';
+  const hasStudioAccess = canUseStudio(isAuthorizedAdmin, isSignedIn, mode);
+
   const [state, setState] = useState<StudioSnapshot>(INITIAL_SNAPSHOT);
   const [history, setHistory] = useState<StudioSnapshot[]>([]);
   const [future, setFuture] = useState<StudioSnapshot[]>([]);
@@ -296,6 +321,15 @@ export function StudioView({
   // Loaded HTMLImageElement cache by src
   const [imgCache, setImgCache] = useState<Record<string, HTMLImageElement>>({});
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const eraseMaskRef = useRef<{
+    slotId: string;
+    src: string;
+    width: number;
+    height: number;
+    mask: Uint8Array;
+  } | null>(null);
+  const eraseStrokeRef = useRef<{ lastX: number; lastY: number } | null>(null);
   const dragRef = useRef<{
     kind: 'text' | 'stamp' | 'slot';
     id: string;
@@ -304,6 +338,21 @@ export function StudioView({
     origX: number;
     origY: number;
   } | null>(null);
+
+  // Background people & object remover state
+  const [eraseTool, setEraseTool] = useState<'paint' | 'unmask'>('paint');
+  const [brushSize, setBrushSize] = useState(34);
+  const [eraseDilation, setEraseDilation] = useState(3);
+  const [maskPixelCount, setMaskPixelCount] = useState(0);
+  const [eraseBusy, setEraseBusy] = useState(false);
+  const [eraseStatus, setEraseStatus] = useState<string | null>(null);
+  const [eraseError, setEraseError] = useState<string | null>(null);
+  const [eraseCompareSlot, setEraseCompareSlot] = useState<{
+    slotId: string;
+    originalSrc: string;
+    cleanedSrc: string;
+  } | null>(null);
+  const [showingOriginal, setShowingOriginal] = useState(false);
 
   // Post metadata
   const [title, setTitle] = useState('');
@@ -369,13 +418,23 @@ export function StudioView({
 
   // Load seed memory if opened via "Edit in Studio"
   useEffect(() => {
-    if (!seedMemory || !isAuthorizedAdmin) return;
+    if (!seedMemory || !hasStudioAccess) return;
     let cancelled = false;
     (async () => {
       const direct = resolveAssetKey(seedMemory.assetKey, seedMemory.id);
       let src = direct;
       if (!src) {
-        src = (await loadThumbnail(seedMemory.id)) || (await loadPublicThumbnail(seedMemory.id)) || '';
+        if (isPrivateMode && privateVaultUid) {
+          src =
+            (await loadUserPrivateThumbnail(privateVaultUid, seedMemory.id)) ||
+            (await loadThumbnail(seedMemory.id)) ||
+            '';
+        } else {
+          src =
+            (await loadThumbnail(seedMemory.id)) ||
+            (await loadPublicThumbnail(seedMemory.id)) ||
+            '';
+        }
       }
       if (cancelled || !src) return;
       commit((prev) => ({
@@ -387,17 +446,19 @@ export function StudioView({
       setCaption(seedMemory.caption || '');
       setLocation(seedMemory.location || '');
       setMood(seedMemory.mood || 'Warm');
-      setAlbumId(seedMemory.albumId || albums[0]?.id || '');
+      setAlbumId(isPrivateMode ? '' : seedMemory.albumId || albums[0]?.id || '');
       setTagsText((seedMemory.tags || []).join(', '));
-      setPersonIds(seedMemory.personIds || []);
+      setPersonIds(isPrivateMode ? [] : seedMemory.personIds || []);
       if (seedMemory.soundtrack) setSoundtrack(sanitizeSoundtrack(seedMemory.soundtrack));
       setSelectedSlotIdx(0);
+      setEraseCompareSlot(null);
+      setShowingOriginal(false);
       onClearSeed?.();
     })();
     return () => {
       cancelled = true;
     };
-  }, [seedMemory, isAuthorizedAdmin, albums, commit, onClearSeed]);
+  }, [seedMemory, hasStudioAccess, isPrivateMode, privateVaultUid, albums, commit, onClearSeed]);
 
   // Keep HTMLImageElement cache synced with slots
   useEffect(() => {
@@ -704,7 +765,14 @@ export function StudioView({
   const handleAddArchiveMemory = async (mem: Memory) => {
     let src = resolveAssetKey(mem.assetKey, mem.id);
     if (!src) {
-      src = (await loadThumbnail(mem.id)) || (await loadPublicThumbnail(mem.id)) || '';
+      if (isPrivateMode && privateVaultUid) {
+        src =
+          (await loadUserPrivateThumbnail(privateVaultUid, mem.id)) ||
+          (await loadThumbnail(mem.id)) ||
+          '';
+      } else {
+        src = (await loadThumbnail(mem.id)) || (await loadPublicThumbnail(mem.id)) || '';
+      }
     }
     if (!src) return;
     commit((prev) => {
@@ -853,6 +921,405 @@ export function StudioView({
     if (wasDragging && hdEnabled && canvasRef.current) {
       drawCanvas(canvasRef.current, 1, { applySharpen: true });
     }
+  };
+
+  // --- Background People & Object Remover (Erase Tab) ---
+  const clearEraseMask = useCallback(() => {
+    eraseMaskRef.current = null;
+    setMaskPixelCount(0);
+    setEraseError(null);
+    const mc = maskCanvasRef.current;
+    if (mc) {
+      const ctx = mc.getContext('2d');
+      ctx?.clearRect(0, 0, mc.width, mc.height);
+    }
+  }, []);
+
+  const ensureEraseMaskBuffer = useCallback(() => {
+    const slot = state.slots[selectedSlotIdx];
+    if (!slot) return null;
+    const img = imgCache[slot.src];
+    if (!img || img.naturalWidth <= 0 || img.naturalHeight <= 0) return null;
+
+    const existing = eraseMaskRef.current;
+    if (existing && existing.slotId === slot.id && existing.src === slot.src) {
+      return existing;
+    }
+
+    // Working mask size matches slot photo aspect ratio capped at 900px long edge for crisp fast removal
+    const maxEdge = 900;
+    const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
+    const width = Math.max(16, Math.round(img.naturalWidth * scale));
+    const height = Math.max(16, Math.round(img.naturalHeight * scale));
+    const created = {
+      slotId: slot.id,
+      src: slot.src,
+      width,
+      height,
+      mask: new Uint8Array(width * height),
+    };
+    eraseMaskRef.current = created;
+    setMaskPixelCount(0);
+    return created;
+  }, [state.slots, selectedSlotIdx, imgCache]);
+
+  const mapNormToActiveSlotMaskPoint = useCallback(
+    (nx: number, ny: number): { mx: number; my: number; maskBuf: NonNullable<ReturnType<typeof ensureEraseMaskBuffer>> } | null => {
+      const slot = state.slots[selectedSlotIdx];
+      const rect = slotRects[selectedSlotIdx];
+      if (!slot || !rect) return null;
+      const img = imgCache[slot.src];
+      if (!img) return null;
+      const maskBuf = ensureEraseMaskBuffer();
+      if (!maskBuf) return null;
+
+      const w = canvasDims.width;
+      const h = canvasDims.height;
+      const visualScale = w / 1080;
+      const px = nx * w;
+      const py = ny * h;
+
+      // Center relative to slot rectangle
+      let lx = px - (rect.x + rect.w / 2);
+      let ly = py - (rect.y + rect.h / 2);
+
+      // Undo polaroid frame rotation if present
+      if (rect.rotationDeg) {
+        const rad = (-rect.rotationDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const rx = lx * cos - ly * sin;
+        const ry = lx * sin + ly * cos;
+        lx = rx;
+        ly = ry;
+      }
+
+      const pad = rect.polaroidFrame ? 14 * visualScale : 0;
+      const botPad = rect.polaroidFrame ? 46 * visualScale : 0;
+      const fw = rect.w - pad * 2;
+      const fh = rect.h - pad - botPad;
+      if (rect.polaroidFrame) {
+        ly -= (pad - botPad) / 2;
+      }
+
+      // Undo user rotate & flip adjustments
+      if (state.adjustments.rotateDeg) {
+        const rad = (-state.adjustments.rotateDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const rx = lx * cos - ly * sin;
+        const ry = lx * sin + ly * cos;
+        lx = rx;
+        ly = ry;
+      }
+      if (state.adjustments.flipH) lx = -lx;
+      if (state.adjustments.flipV) ly = -ly;
+
+      const coverScale = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * slot.zoom;
+      const dw = img.naturalWidth * coverScale;
+      const dh = img.naturalHeight * coverScale;
+      const maxShiftX = Math.max(0, (dw - fw) / 2);
+      const maxShiftY = Math.max(0, (dh - fh) / 2);
+
+      const ix = (lx - slot.offsetX * maxShiftX + dw / 2) / coverScale;
+      const iy = (ly - slot.offsetY * maxShiftY + dh / 2) / coverScale;
+
+      if (ix < 0 || ix >= img.naturalWidth || iy < 0 || iy >= img.naturalHeight) {
+        return null;
+      }
+      const mx = (ix / img.naturalWidth) * maskBuf.width;
+      const my = (iy / img.naturalHeight) * maskBuf.height;
+      return { mx, my, maskBuf };
+    },
+    [state.slots, selectedSlotIdx, slotRects, imgCache, canvasDims, state.adjustments, ensureEraseMaskBuffer]
+  );
+
+  // Renders translucent coral overlay strictly over painted mask pixels onto the overlay canvas
+  const renderEraseOverlay = useCallback(() => {
+    const mc = maskCanvasRef.current;
+    if (!mc) return;
+    if (mc.width !== canvasDims.width || mc.height !== canvasDims.height) {
+      mc.width = canvasDims.width;
+      mc.height = canvasDims.height;
+    }
+    const ctx = mc.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, mc.width, mc.height);
+
+    const buf = eraseMaskRef.current;
+    const slot = state.slots[selectedSlotIdx];
+    const rect = slotRects[selectedSlotIdx];
+    if (!buf || !slot || !rect || buf.slotId !== slot.id || buf.src !== slot.src) return;
+    const img = imgCache[slot.src];
+    if (!img) return;
+
+    // Build tiny mask tint bitmap and draw using the exact same slot transform as drawCanvas
+    const tint = document.createElement('canvas');
+    tint.width = buf.width;
+    tint.height = buf.height;
+    const tctx = tint.getContext('2d');
+    if (!tctx) return;
+    const idata = tctx.createImageData(buf.width, buf.height);
+    const data = idata.data;
+    for (let i = 0; i < buf.mask.length; i++) {
+      if (buf.mask[i] > 0) {
+        const p = i * 4;
+        data[p] = 239;
+        data[p + 1] = 68;
+        data[p + 2] = 68;
+        data[p + 3] = 148;
+      }
+    }
+    tctx.putImageData(idata, 0, 0);
+
+    const w = mc.width;
+    const h = mc.height;
+    const visualScale = w / 1080;
+    const cornerR = state.radius * visualScale;
+
+    ctx.save();
+    ctx.translate(rect.x + rect.w / 2, rect.y + rect.h / 2);
+    if (rect.rotationDeg) ctx.rotate((rect.rotationDeg * Math.PI) / 180);
+    const pad = rect.polaroidFrame ? 14 * visualScale : 0;
+    const botPad = rect.polaroidFrame ? 46 * visualScale : 0;
+    const fx = -rect.w / 2 + pad;
+    const fy = -rect.h / 2 + pad;
+    const fw = rect.w - pad * 2;
+    const fh = rect.h - pad - botPad;
+    drawRoundedRectPath(ctx, fx, fy, fw, fh, rect.polaroidFrame ? 4 : cornerR);
+    ctx.clip();
+
+    ctx.translate(fx + fw / 2, fy + fh / 2);
+    if (state.adjustments.rotateDeg) ctx.rotate((state.adjustments.rotateDeg * Math.PI) / 180);
+    ctx.scale(state.adjustments.flipH ? -1 : 1, state.adjustments.flipV ? -1 : 1);
+    const coverScale = Math.max(fw / img.naturalWidth, fh / img.naturalHeight) * slot.zoom;
+    const dw = img.naturalWidth * coverScale;
+    const dh = img.naturalHeight * coverScale;
+    const maxShiftX = Math.max(0, (dw - fw) / 2);
+    const maxShiftY = Math.max(0, (dh - fh) / 2);
+    ctx.drawImage(tint, -dw / 2 + slot.offsetX * maxShiftX, -dh / 2 + slot.offsetY * maxShiftY, dw, dh);
+    ctx.restore();
+  }, [canvasDims, state, selectedSlotIdx, slotRects, imgCache]);
+
+  // Keep mask overlay synced whenever switching tabs, slots, or zoom/pan/rotate
+  useEffect(() => {
+    if (activeTab === 'erase') {
+      renderEraseOverlay();
+    } else if (maskCanvasRef.current) {
+      const ctx = maskCanvasRef.current.getContext('2d');
+      ctx?.clearRect(0, 0, maskCanvasRef.current.width, maskCanvasRef.current.height);
+    }
+  }, [activeTab, renderEraseOverlay]);
+
+  // Clear mask if selected slot changes
+  useEffect(() => {
+    const slot = state.slots[selectedSlotIdx];
+    if (eraseMaskRef.current && (!slot || eraseMaskRef.current.slotId !== slot.id)) {
+      clearEraseMask();
+    }
+  }, [selectedSlotIdx, state.slots, clearEraseMask]);
+
+  const handleErasePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (eraseBusy) return;
+    // Allow clicking another collage slot when outside current slot
+    const { nx, ny } = getCanvasNormPoint(e);
+    const hit = mapNormToActiveSlotMaskPoint(nx, ny);
+    if (!hit) {
+      const px = nx * canvasDims.width;
+      const py = ny * canvasDims.height;
+      const otherIdx = slotRects.findIndex(
+        (r) => px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h
+      );
+      if (otherIdx >= 0 && otherIdx !== selectedSlotIdx) {
+        setSelectedSlotIdx(otherIdx);
+      }
+      return;
+    }
+
+    const maskRadius = Math.max(4, (brushSize / 1080) * Math.max(hit.maskBuf.width, hit.maskBuf.height) * 0.9);
+    stampLineOnMask(
+      hit.maskBuf.mask,
+      hit.maskBuf.width,
+      hit.maskBuf.height,
+      hit.mx,
+      hit.my,
+      hit.mx,
+      hit.my,
+      maskRadius,
+      eraseTool === 'paint' ? 1 : 0
+    );
+    eraseStrokeRef.current = { lastX: hit.mx, lastY: hit.my };
+    setMaskPixelCount(countMaskedPixels(hit.maskBuf.mask));
+    setEraseStatus(null);
+    setEraseError(null);
+    renderEraseOverlay();
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleErasePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const stroke = eraseStrokeRef.current;
+    if (!stroke || eraseBusy) return;
+    const { nx, ny } = getCanvasNormPoint(e);
+    const hit = mapNormToActiveSlotMaskPoint(nx, ny);
+    if (!hit) return;
+
+    const maskRadius = Math.max(4, (brushSize / 1080) * Math.max(hit.maskBuf.width, hit.maskBuf.height) * 0.9);
+    stampLineOnMask(
+      hit.maskBuf.mask,
+      hit.maskBuf.width,
+      hit.maskBuf.height,
+      stroke.lastX,
+      stroke.lastY,
+      hit.mx,
+      hit.my,
+      maskRadius,
+      eraseTool === 'paint' ? 1 : 0
+    );
+    stroke.lastX = hit.mx;
+    stroke.lastY = hit.my;
+    renderEraseOverlay();
+  };
+
+  const handleErasePointerUp = () => {
+    if (!eraseStrokeRef.current) return;
+    eraseStrokeRef.current = null;
+    if (eraseMaskRef.current) {
+      setMaskPixelCount(countMaskedPixels(eraseMaskRef.current.mask));
+    }
+  };
+
+  const handleApplyObjectRemoval = async () => {
+    const slot = state.slots[selectedSlotIdx];
+    const buf = eraseMaskRef.current;
+    if (!slot || !buf || buf.slotId !== slot.id || countMaskedPixels(buf.mask) === 0) {
+      setEraseError('Paint over a background person or object first, then tap Remove.');
+      return;
+    }
+    const img = imgCache[slot.src];
+    if (!img) return;
+
+    setEraseBusy(true);
+    setEraseError(null);
+    setEraseStatus(null);
+
+    // Yield one frame so the spinner paints before running pixel synthesis
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+    try {
+      const workW = buf.width;
+      const workH = buf.height;
+
+      // 1. Read pixels at fast working resolution
+      const workCanvas = document.createElement('canvas');
+      workCanvas.width = workW;
+      workCanvas.height = workH;
+      const wctx = workCanvas.getContext('2d');
+      if (!wctx) throw new Error('Could not initialize image canvas.');
+      wctx.drawImage(img, 0, 0, workW, workH);
+      const srcData = wctx.getImageData(0, 0, workW, workH);
+
+      // 2. Cleanly remove masked people/object using multi-scale harmonic + exemplar synthesis
+      const repaired = inpaintMaskedRegion(srcData.data, buf.mask, workW, workH, {
+        dilation: eraseDilation,
+        iterations: 16,
+        patchRadius: 4,
+        featherRadius: 3,
+        textureSynthesis: true,
+      });
+
+      wctx.putImageData(new ImageData(new Uint8ClampedArray(repaired), workW, workH), 0, 0);
+
+      // 3. Composite ONLY the repaired masked region back onto full-resolution photo
+      // so untouched pixels retain 100% original HD sharpness!
+      const fullCanvas = document.createElement('canvas');
+      const outW = img.naturalWidth;
+      const outH = img.naturalHeight;
+      fullCanvas.width = outW;
+      fullCanvas.height = outH;
+      const fctx = fullCanvas.getContext('2d');
+      if (!fctx) throw new Error('Could not initialize export canvas.');
+      fctx.drawImage(img, 0, 0, outW, outH);
+
+      // Build soft feathered clip mask from the dilated working mask
+      const expanded = eraseDilation > 0 ? dilateMask(buf.mask, workW, workH, eraseDilation) : buf.mask;
+      const alphaMask = document.createElement('canvas');
+      alphaMask.width = workW;
+      alphaMask.height = workH;
+      const actx = alphaMask.getContext('2d');
+      if (actx) {
+        const mImg = actx.createImageData(workW, workH);
+        for (let i = 0; i < expanded.length; i++) {
+          const p = i * 4;
+          mImg.data[p] = 255;
+          mImg.data[p + 1] = 255;
+          mImg.data[p + 2] = 255;
+          mImg.data[p + 3] = expanded[i] > 0 ? 255 : 0;
+        }
+        actx.putImageData(mImg, 0, 0);
+
+        const patchCanvas = document.createElement('canvas');
+        patchCanvas.width = outW;
+        patchCanvas.height = outH;
+        const pctx = patchCanvas.getContext('2d');
+        if (pctx) {
+          pctx.imageSmoothingEnabled = true;
+          pctx.imageSmoothingQuality = 'high';
+          pctx.drawImage(workCanvas, 0, 0, outW, outH);
+          pctx.globalCompositeOperation = 'destination-in';
+          pctx.drawImage(alphaMask, 0, 0, outW, outH);
+          fctx.drawImage(patchCanvas, 0, 0);
+        }
+      } else {
+        fctx.drawImage(workCanvas, 0, 0, outW, outH);
+      }
+
+      const cleanedSrc = fullCanvas.toDataURL('image/jpeg', hdEnabled ? 0.95 : 0.91);
+
+      // Pre-load image cache entry before committing so swap is instant with zero flicker
+      await new Promise<void>((resolve) => {
+        const nextImg = new Image();
+        nextImg.onload = () => {
+          setImgCache((prev) => ({ ...prev, [cleanedSrc]: nextImg }));
+          resolve();
+        };
+        nextImg.onerror = () => resolve();
+        nextImg.src = cleanedSrc;
+      });
+
+      const originalSrc =
+        eraseCompareSlot && eraseCompareSlot.slotId === slot.id
+          ? eraseCompareSlot.originalSrc
+          : slot.src;
+
+      commit((prev) => ({
+        ...prev,
+        slots: prev.slots.map((s) => (s.id === slot.id ? { ...s, src: cleanedSrc } : s)),
+      }));
+      setEraseCompareSlot({ slotId: slot.id, originalSrc, cleanedSrc });
+      setShowingOriginal(false);
+      clearEraseMask();
+      setEraseStatus('Removed cleanly. Paint again for another pass or use Undo anytime.');
+    } catch (err: any) {
+      setEraseError(err?.message || 'Could not clean the selected region. Try a smaller area.');
+    } finally {
+      setEraseBusy(false);
+    }
+  };
+
+  const handleToggleCompareOriginal = () => {
+    if (!eraseCompareSlot) return;
+    const slot = state.slots.find((s) => s.id === eraseCompareSlot.slotId);
+    if (!slot) return;
+    const nextShowOrig = !showingOriginal;
+    setShowingOriginal(nextShowOrig);
+    setState((prev) => ({
+      ...prev,
+      slots: prev.slots.map((s) =>
+        s.id === eraseCompareSlot.slotId
+          ? { ...s, src: nextShowOrig ? eraseCompareSlot.originalSrc : eraseCompareSlot.cleanedSrc }
+          : s
+      ),
+    }));
   };
 
   // Discover latest & viral Asia music using Google Search grounded endpoint
@@ -1106,12 +1573,14 @@ export function StudioView({
     setPublishedSuccess(null);
     const validation = validateStudioPostPayload({
       isAuthorizedAdmin,
+      isSignedIn,
+      mode,
       title,
       slotCount: state.slots.length,
       hasRenderedImage: Boolean(canvasRef.current && state.slots.length > 0),
     });
     if (!validation.ok) {
-      setPublishError(validation.error || 'Cannot publish yet.');
+      setPublishError(validation.error || 'Cannot save yet.');
       setActiveTab('post');
       return;
     }
@@ -1131,14 +1600,14 @@ export function StudioView({
         capturedAt,
         location: location.trim(),
         mood: mood.trim() || 'Warm',
-        albumId: albumId || null,
+        albumId: isPrivateMode ? null : albumId || null,
         tags: normalizeTags([
           ...tagsText.split(','),
           ...(state.slots.length > 1 ? ['collage'] : []),
           ...(cleanTrack ? ['music'] : []),
           ...(hdEnabled ? ['hd'] : []),
         ]),
-        personIds,
+        personIds: isPrivateMode ? [] : personIds,
         faces: [],
         isFavorite: false,
         durationSec: 0,
@@ -1146,7 +1615,7 @@ export function StudioView({
         width: canvasDims.width,
         height: canvasDims.height,
         cameraLabel: getHdCameraLabel(state.slots.length, hdEnabled),
-        assetKey: `cloud:${id}`,
+        assetKey: isPrivateMode ? `vault:${id}` : `cloud:${id}`,
         hasCloudThumb: true,
         cloudSynced: false,
         checksum: simpleChecksum(`${id}:${title}:${state.slots.length}:${hdEnabled ? 'hd' : 'sd'}`),
@@ -1156,27 +1625,31 @@ export function StudioView({
       };
       await onPublish(memory, thumbDataUrl, hdBlob);
       setPublishedSuccess(
-        `"${memory.title}"${hdEnabled ? ' (HD)' : ''} is now posted on the home page.`
+        isPrivateMode
+          ? `"${memory.title}"${hdEnabled ? ' (HD)' : ''} is now saved in your private Gallery.`
+          : `"${memory.title}"${hdEnabled ? ' (HD)' : ''} is now posted on the home page.`
       );
     } catch (err: any) {
-      setPublishError(err?.message || 'Failed to publish your creation.');
+      setPublishError(err?.message || 'Failed to save your creation.');
     } finally {
       setPublishing(false);
     }
   };
 
-  // Hard client-side admin gate
-  if (!canUseAdminStudio(isAuthorizedAdmin)) {
+  // Hard access gate: admin-only in admin mode, signed-in only in private mode
+  if (!hasStudioAccess) {
     return (
       <div className="mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-[#0F172A]">
         <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-300">
           <Lock className="h-5 w-5" />
         </div>
         <h2 className="font-[family-name:var(--font-display)] text-xl font-semibold text-slate-900 dark:text-slate-100">
-          Admin Access Required
+          {isPrivateMode ? 'Sign In Required' : 'Admin Access Required'}
         </h2>
         <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-          Only authorized administrators can use the collage editor, attach trending Asian music, and post edits to the main webpage.
+          {isPrivateMode
+            ? 'Sign in with your Gmail account to open Photo Studio, remove people from backgrounds, and save edits privately to your Gallery.'
+            : 'Only authorized administrators can use the collage editor, attach trending Asian music, and post edits to the main webpage.'}
         </p>
         <div className="mt-5 flex items-center justify-center gap-2">
           <button
@@ -1184,11 +1657,11 @@ export function StudioView({
             onClick={onOpenLogin}
             className="rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB]"
           >
-            Sign in as Admin
+            {isPrivateMode ? 'Sign In' : 'Sign in as Admin'}
           </button>
           <button
             type="button"
-            onClick={onViewPublicSite}
+            onClick={onBack || onViewPublicSite}
             className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             Back to Public Page
@@ -1213,13 +1686,27 @@ export function StudioView({
 
       {/* Top Studio Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
-        <div>
-          <h1 className="font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100">
-            Creative Studio
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Build collages, fine-tune color, layer text, attach viral Asian music, and post straight to the main webpage.
-          </p>
+        <div className="flex items-start gap-3">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to Gallery"
+              className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
+          <div>
+            <h1 className="font-[family-name:var(--font-display)] text-2xl font-semibold text-slate-900 dark:text-slate-100">
+              {isPrivateMode ? 'Photo Studio' : 'Creative Studio'}
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              {isPrivateMode
+                ? 'Build collages, erase background people & objects, fine-tune color, add text, HD & music — saved privately to your Gallery.'
+                : 'Build collages, erase background people & objects, fine-tune color, layer text, attach viral Asian music, and post straight to the home page.'}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1319,7 +1806,15 @@ export function StudioView({
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 text-xs font-medium text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8] whitespace-nowrap"
           >
             {publishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            <span>{publishing ? 'Publishing…' : 'Post to Home Page'}</span>
+            <span>
+              {publishing
+                ? isPrivateMode
+                  ? 'Saving…'
+                  : 'Publishing…'
+                : isPrivateMode
+                ? 'Save to My Gallery'
+                : 'Post to Home Page'}
+            </span>
           </button>
         </div>
       </div>
@@ -1329,10 +1824,10 @@ export function StudioView({
           <span>{publishedSuccess}</span>
           <button
             type="button"
-            onClick={onViewPublicSite}
+            onClick={onBack || onViewPublicSite}
             className="font-semibold underline hover:no-underline"
           >
-            View Main Webpage
+            {isPrivateMode ? 'Back to My Gallery' : 'View Main Webpage'}
           </button>
         </div>
       )}
@@ -1342,16 +1837,29 @@ export function StudioView({
         <div className="lg:col-span-7 xl:col-span-8 space-y-3">
           <div className="rounded-xl border border-slate-200 bg-slate-100/80 p-3 sm:p-5 dark:border-slate-800 dark:bg-[#080C13]">
             <div className="relative mx-auto flex max-h-[68vh] items-center justify-center overflow-hidden rounded-lg">
-              <canvas
-                ref={canvasRef}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerUp}
-                onPointerCancel={handlePointerUp}
-                aria-label="Live photo and collage editor canvas"
-                className="max-h-[64vh] max-w-full cursor-grab active:cursor-grabbing rounded shadow-sm touch-none"
-                style={{ width: 'auto', height: 'auto' }}
-              />
+              <div className="relative inline-flex max-h-[64vh] max-w-full items-center justify-center">
+                <canvas
+                  ref={canvasRef}
+                  onPointerDown={activeTab === 'erase' ? undefined : handlePointerDown}
+                  onPointerMove={activeTab === 'erase' ? undefined : handlePointerMove}
+                  onPointerUp={activeTab === 'erase' ? undefined : handlePointerUp}
+                  onPointerCancel={activeTab === 'erase' ? undefined : handlePointerUp}
+                  aria-label="Live photo and collage editor canvas"
+                  className="max-h-[64vh] max-w-full cursor-grab active:cursor-grabbing rounded shadow-sm touch-none"
+                  style={{ width: 'auto', height: 'auto' }}
+                />
+                {activeTab === 'erase' && state.slots.length > 0 && (
+                  <canvas
+                    ref={maskCanvasRef}
+                    onPointerDown={handleErasePointerDown}
+                    onPointerMove={handleErasePointerMove}
+                    onPointerUp={handleErasePointerUp}
+                    onPointerCancel={handleErasePointerUp}
+                    aria-label="Paint over people or objects in the background to remove"
+                    className="absolute inset-0 h-full w-full cursor-crosshair rounded touch-none"
+                  />
+                )}
+              </div>
               {state.slots.length === 0 && (
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center">
                   <ImagePlus className="h-7 w-7 text-slate-400" />
@@ -1359,7 +1867,9 @@ export function StudioView({
                     Start by adding photos for your edit or collage
                   </div>
                   <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Upload up to 4 photos from your device or choose from your archive.
+                    {isPrivateMode
+                      ? 'Upload up to 4 photos from your device or choose from your private Gallery.'
+                      : 'Upload up to 4 photos from your device or choose from your archive.'}
                   </div>
                 </div>
               )}
@@ -1369,7 +1879,11 @@ export function StudioView({
               <span className="font-mono tabular-nums">
                 {canvasDims.width} × {canvasDims.height} px{hdEnabled ? ' · HD' : ''} · {state.slots.length}/{maxSlots} slot{maxSlots === 1 ? '' : 's'}
               </span>
-              <span>Drag canvas to pan photos or move selected text &amp; stamps</span>
+              <span>
+                {activeTab === 'erase'
+                  ? 'Paint directly over background people or objects, then click Remove'
+                  : 'Drag canvas to pan photos or move selected text & stamps'}
+              </span>
             </div>
           </div>
 
@@ -1393,14 +1907,15 @@ export function StudioView({
 
         {/* Right Inspector */}
         <div className="lg:col-span-5 xl:col-span-4 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0F172A] overflow-hidden">
-          <div className="grid grid-cols-5 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-900/60">
+          <div className="grid grid-cols-6 border-b border-slate-200 bg-slate-50/70 p-1 dark:border-slate-800 dark:bg-slate-900/60">
             {(
               [
                 { id: 'layout', label: 'Layout', icon: LayoutGrid },
                 { id: 'adjust', label: 'Adjust', icon: Sliders },
+                { id: 'erase', label: 'Erase', icon: Eraser },
                 { id: 'text', label: 'Text', icon: Type },
                 { id: 'music', label: 'Music', icon: Music2 },
-                { id: 'post', label: 'Post', icon: Send },
+                { id: 'post', label: isPrivateMode ? 'Save' : 'Post', icon: Send },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -1424,6 +1939,172 @@ export function StudioView({
           </div>
 
           <div className="max-h-[72vh] overflow-y-auto p-4 space-y-5">
+            {/* ERASE / REMOVE PEOPLE & OBJECTS TAB */}
+            {activeTab === 'erase' && (
+              <div className="space-y-4">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Remove People &amp; Objects
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Brush loosely over any person, photobomber, or unwanted object in the background, then tap Remove for a clean background fill.
+                  </p>
+                </div>
+
+                {state.slots.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+                    Add a photo first from the Layout tab to use the eraser brush.
+                  </div>
+                ) : (
+                  <>
+                    {state.slots.length > 1 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                          Active Collage Slot
+                        </div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {state.slots.map((s, idx) => (
+                            <button
+                              key={s.id}
+                              type="button"
+                              onClick={() => setSelectedSlotIdx(idx)}
+                              className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                                idx === selectedSlotIdx
+                                  ? 'border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:text-[#93C5FD]'
+                                  : 'border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-400'
+                              }`}
+                            >
+                              Slot {idx + 1}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEraseTool('paint')}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                          eraseTool === 'paint'
+                            ? 'border-red-500 bg-red-50 text-red-700 dark:border-red-400 dark:bg-red-500/15 dark:text-red-300'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Eraser className="h-3.5 w-3.5" />
+                        <span>Paint to Remove</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEraseTool('unmask')}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                          eraseTool === 'unmask'
+                            ? 'border-[#1E40AF] bg-[#1E40AF]/10 text-[#1E40AF] dark:border-[#60A5FA] dark:bg-[#2563EB]/20 dark:text-[#93C5FD]'
+                            : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Restore Mask</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-slate-600 dark:text-slate-400">Brush Size</span>
+                          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            {brushSize} px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={10}
+                          max={90}
+                          value={brushSize}
+                          onChange={(e) => setBrushSize(Number(e.target.value))}
+                          className="w-full accent-[#1E40AF]"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-slate-600 dark:text-slate-400">
+                            Shadow &amp; Edge Expand
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                            {eraseDilation} px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={6}
+                          value={eraseDilation}
+                          onChange={(e) => setEraseDilation(Number(e.target.value))}
+                          className="w-full accent-[#1E40AF]"
+                        />
+                      </div>
+                    </div>
+
+                    {eraseError && (
+                      <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                        {eraseError}
+                      </p>
+                    )}
+
+                    {eraseStatus && (
+                      <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        {eraseStatus}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyObjectRemoval()}
+                      disabled={eraseBusy || maskPixelCount === 0}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-50 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]"
+                    >
+                      {eraseBusy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-4 w-4" />
+                      )}
+                      <span>
+                        {eraseBusy
+                          ? 'Removing cleanly…'
+                          : 'Remove People / Objects'}
+                      </span>
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={clearEraseMask}
+                        disabled={maskPixelCount === 0 || eraseBusy}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Clear Mask</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleToggleCompareOriginal}
+                        disabled={!eraseCompareSlot || eraseBusy}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-45 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{showingOriginal ? 'Show Cleaned' : 'Compare Before'}</span>
+                      </button>
+                    </div>
+
+                    <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      Tip: Remove large crowds in two quick passes for the cleanest result. Only the brushed zone is blended — untouched areas keep full HD detail.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
             {/* LAYOUT & COLLAGE TAB */}
             {activeTab === 'layout' && (
               <>
@@ -2516,23 +3197,25 @@ export function StudioView({
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
                     />
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                      Album
-                    </label>
-                    <select
-                      value={albumId}
-                      onChange={(e) => setAlbumId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                    >
-                      <option value="">Unassigned</option>
-                      {albums.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.title}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {!isPrivateMode && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                        Album
+                      </label>
+                      <select
+                        value={albumId}
+                        onChange={(e) => setAlbumId(e.target.value)}
+                        className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="">Unassigned</option>
+                        {albums.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.title}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                       Location
@@ -2619,7 +3302,15 @@ export function StudioView({
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#1E3A8A] disabled:opacity-60 dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]"
                 >
                   {publishing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                  <span>{publishing ? 'Publishing to Main Page…' : 'Publish to Main Webpage'}</span>
+                  <span>
+                    {publishing
+                      ? isPrivateMode
+                        ? 'Saving to My Gallery…'
+                        : 'Publishing to Main Page…'
+                      : isPrivateMode
+                      ? 'Save to My Gallery'
+                      : 'Post to Home Page'}
+                  </span>
                 </button>
               </div>
             )}
@@ -2664,7 +3355,10 @@ export function StudioView({
                     onClick={() => void handleAddArchiveMemory(m)}
                     className="group overflow-hidden rounded-lg border border-slate-200 text-left hover:border-[#1E40AF] dark:border-slate-800 dark:hover:border-[#60A5FA]"
                   >
-                    <ArchiveThumb mem={m} />
+                    <ArchiveThumb
+                      mem={m}
+                      privateVaultUid={isPrivateMode ? privateVaultUid : null}
+                    />
                     <div className="truncate px-2 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200">
                       {m.title}
                     </div>
@@ -2679,7 +3373,13 @@ export function StudioView({
   );
 }
 
-function ArchiveThumb({ mem }: { mem: Memory }) {
+function ArchiveThumb({
+  mem,
+  privateVaultUid = null,
+}: {
+  mem: Memory;
+  privateVaultUid?: string | null;
+}) {
   const direct = resolveAssetKey(mem.assetKey, mem.id);
   const [src, setSrc] = useState(direct);
   useEffect(() => {
@@ -2689,18 +3389,27 @@ function ArchiveThumb({ mem }: { mem: Memory }) {
       return;
     }
     (async () => {
+      if (privateVaultUid) {
+        const priv = await loadUserPrivateThumbnail(privateVaultUid, mem.id);
+        if (active && priv) {
+          setSrc(priv);
+          return;
+        }
+      }
       const local = await loadThumbnail(mem.id);
       if (active && local) {
         setSrc(local);
         return;
       }
-      const cloud = await loadPublicThumbnail(mem.id);
-      if (active && cloud) setSrc(cloud);
+      if (!privateVaultUid) {
+        const cloud = await loadPublicThumbnail(mem.id);
+        if (active && cloud) setSrc(cloud);
+      }
     })();
     return () => {
       active = false;
     };
-  }, [mem.id, direct]);
+  }, [mem.id, direct, privateVaultUid]);
 
   return (
     <div className="aspect-[4/3] w-full bg-slate-100 dark:bg-slate-800 overflow-hidden">

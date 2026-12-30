@@ -16,6 +16,7 @@ import {
   Search,
   Sun,
   Trash2,
+  Wand2,
   X,
 } from 'lucide-react';
 import type { Album, Memory, Person, ResolvedHolidayGreeting } from '../types';
@@ -85,6 +86,7 @@ interface PublicArchiveViewProps {
   onOpenLogin: () => void;
   onOpenAdminConsole: () => void;
   onOpenPrivateUpload: () => void;
+  onOpenPrivateStudio?: () => void;
   onTogglePrivateFavorite: (memory: Memory) => void;
   onDeletePrivateMemory: (memoryId: string) => void;
   onSignOut: () => void;
@@ -109,6 +111,7 @@ export function PublicArchiveView({
   onOpenLogin,
   onOpenAdminConsole,
   onOpenPrivateUpload,
+  onOpenPrivateStudio,
   onTogglePrivateFavorite,
   onDeletePrivateMemory,
   onSignOut,
@@ -349,6 +352,17 @@ export function PublicArchiveView({
               </button>
             ) : isNonAdminSignedIn ? (
               <>
+                {onOpenPrivateStudio && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivateStudio}
+                    aria-label="Open Photo Studio"
+                    className="inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white sm:px-3 text-[13px] font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-[#1E40AF] dark:text-[#60A5FA]" />
+                    <span className="hidden sm:inline">Photo Studio</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenPrivateUpload}
@@ -482,6 +496,16 @@ export function PublicArchiveView({
                       ? 'Post to Gallery'
                       : 'Sign In'}
                   </button>
+                  {isNonAdminSignedIn && onOpenPrivateStudio && (
+                    <button
+                      type="button"
+                      onClick={onOpenPrivateStudio}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#1E40AF]/30 bg-[#1E40AF]/10 px-4 py-2.5 text-sm font-medium text-[#1E40AF] transition-colors hover:bg-[#1E40AF]/15 dark:border-[#60A5FA]/30 dark:bg-[#2563EB]/20 dark:text-[#93C5FD] whitespace-nowrap"
+                    >
+                      <Wand2 className="h-4 w-4" />
+                      <span>Photo Studio</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -546,14 +570,26 @@ export function PublicArchiveView({
                         Post from Admin Console
                       </button>
                     ) : isNonAdminSignedIn ? (
-                      <button
-                        type="button"
-                        onClick={onOpenPrivateUpload}
-                        className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]"
-                      >
-                        <ImagePlus className="h-3.5 w-3.5" />
-                        <span>Post to Your Gallery</span>
-                      </button>
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={onOpenPrivateUpload}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1E3A8A] dark:bg-[#2563EB] dark:hover:bg-[#1D4ED8]"
+                        >
+                          <ImagePlus className="h-3.5 w-3.5" />
+                          <span>Post to Your Gallery</span>
+                        </button>
+                        {onOpenPrivateStudio && (
+                          <button
+                            type="button"
+                            onClick={onOpenPrivateStudio}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                          >
+                            <Wand2 className="h-3.5 w-3.5 text-[#1E40AF] dark:text-[#60A5FA]" />
+                            <span>Open Photo Studio</span>
+                          </button>
+                        )}
+                      </div>
                     ) : null}
                   </div>
                 )}

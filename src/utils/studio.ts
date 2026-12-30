@@ -51,8 +51,12 @@ export interface CollageLayoutSpec {
   description: string;
 }
 
+export type StudioMode = 'admin' | 'private';
+
 export interface StudioPostValidationInput {
   isAuthorizedAdmin: boolean;
+  isSignedIn?: boolean;
+  mode?: StudioMode;
   title: string;
   slotCount: number;
   hasRenderedImage: boolean;
@@ -117,6 +121,14 @@ export function canUseAdminStudio(isAuthorizedAdmin: boolean): boolean {
   return isAuthorizedAdmin === true;
 }
 
+export function canUseStudio(
+  isAuthorizedAdmin: boolean,
+  isSignedIn = false,
+  mode: StudioMode = 'admin'
+): boolean {
+  return mode === 'private' ? isSignedIn === true : isAuthorizedAdmin === true;
+}
+
 export function canAttachMusicToPost(isAuthorizedAdmin: boolean): boolean {
   return isAuthorizedAdmin === true;
 }
@@ -134,14 +146,33 @@ export function validateStudioPostPayload(input: StudioPostValidationInput): {
   ok: boolean;
   error?: string;
 } {
-  if (!canUseAdminStudio(input.isAuthorizedAdmin)) {
-    return { ok: false, error: 'Only authorized admins can edit and post from the Studio.' };
+  const mode: StudioMode = input.mode === 'private' ? 'private' : 'admin';
+  if (!canUseStudio(input.isAuthorizedAdmin, Boolean(input.isSignedIn), mode)) {
+    return {
+      ok: false,
+      error:
+        mode === 'private'
+          ? 'Please sign in with your account to save edited photos to your Gallery.'
+          : 'Only authorized admins can edit and post from the Studio.',
+    };
   }
   if (!input.hasRenderedImage || input.slotCount <= 0) {
-    return { ok: false, error: 'Add at least one photo before publishing to the main page.' };
+    return {
+      ok: false,
+      error:
+        mode === 'private'
+          ? 'Add at least one photo before saving to your Gallery.'
+          : 'Add at least one photo before publishing to the main page.',
+    };
   }
   if (!input.title.trim()) {
-    return { ok: false, error: 'Enter a title (or use AI Suggest) before publishing.' };
+    return {
+      ok: false,
+      error:
+        mode === 'private'
+          ? 'Enter a title before saving to your Gallery.'
+          : 'Enter a title (or use AI Suggest) before publishing.',
+    };
   }
   return { ok: true };
 }

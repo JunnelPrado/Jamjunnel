@@ -225,6 +225,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [privateUploadOpen, setPrivateUploadOpen] = useState(false);
+  const [privateStudioOpen, setPrivateStudioOpen] = useState(false);
+  const [privateStudioSeedMemory, setPrivateStudioSeedMemory] = useState<Memory | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [activeMemoryId, setActiveMemoryId] = useState<string | null>(null);
   const [publicSelection, setPublicSelection] = useState<{ id: string; isPrivateOwned: boolean } | null>(null);
@@ -1330,9 +1332,15 @@ export default function App() {
             onOpenLogin={() => setLoginOpen(true)}
             onOpenAdminConsole={() => setAppMode('admin')}
             onOpenPrivateUpload={() => setPrivateUploadOpen(true)}
+            onOpenPrivateStudio={() => {
+              setPrivateStudioSeedMemory(null);
+              setPrivateStudioOpen(true);
+            }}
             onTogglePrivateFavorite={handleTogglePrivateFavorite}
             onDeletePrivateMemory={handleDeletePrivateMemory}
             onSignOut={async () => {
+              setPrivateStudioOpen(false);
+              setPrivateStudioSeedMemory(null);
               await signOutUser();
               showToast('Signed out.');
             }}
@@ -1346,6 +1354,14 @@ export default function App() {
             isPrivateOwned={Boolean(publicActiveItem?.isPrivateOwned)}
             onToggleFavorite={handleTogglePrivateFavorite}
             onDeleteMemory={handleDeletePrivateMemory}
+            onEditInStudio={
+              isNonAdminSignedIn
+                ? (mem) => {
+                    setPrivateStudioSeedMemory(mem);
+                    setPrivateStudioOpen(true);
+                  }
+                : undefined
+            }
             onClose={() => setPublicSelection(null)}
             onPrev={
               galleryItems.length > 1 && publicMemoryIndex >= 0
@@ -1374,6 +1390,31 @@ export default function App() {
               onClose={() => setPrivateUploadOpen(false)}
               onCreated={handleCreatePrivateMemory}
             />
+          )}
+
+          {isNonAdminSignedIn && privateStudioOpen && (
+            <div className="fixed inset-0 z-50 overflow-y-auto bg-[#F6F7F9] dark:bg-[#0B0F17]">
+              <div className="mx-auto w-full max-w-[1360px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+                <StudioView
+                  mode="private"
+                  isAuthorizedAdmin={false}
+                  isSignedIn={Boolean(authUser?.uid)}
+                  privateVaultUid={authUser?.uid || null}
+                  memories={privateMemories}
+                  albums={[]}
+                  people={[]}
+                  seedMemory={privateStudioSeedMemory}
+                  onClearSeed={() => setPrivateStudioSeedMemory(null)}
+                  onOpenLogin={() => setLoginOpen(true)}
+                  onPublish={async (mem, thumbDataUrl, hdBlob) => {
+                    await handleCreatePrivateMemory(mem, thumbDataUrl, hdBlob);
+                    showToast(`"${mem.title}" saved to your private Gallery.`);
+                  }}
+                  onBack={() => setPrivateStudioOpen(false)}
+                  onViewPublicSite={() => setPrivateStudioOpen(false)}
+                />
+              </div>
+            </div>
           )}
 
           <LoginModal
